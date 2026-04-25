@@ -4,3 +4,6 @@ dist/
 .env
 .DS_Store
 tmp/
+*.tsbuildinfo
+.idea/
+.vscode/
