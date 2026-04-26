@@ -9,6 +9,7 @@ import { startGateway } from './gateway/server.js';
 import { ProjectScanner } from './project/scanner.js';
 import { LockManager } from './lock/manager.js';
 import { RunaiBridge } from './runai/bridge.js';
+import { rpcOk, rpcErr } from './types.js';
 
 function requireString(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.length === 0) {
@@ -22,8 +23,8 @@ async function main(): Promise<void> {
   const db = openDb(cfg.paths.db);
 
   const router = new Router();
-  router.register('system.ping', () => 'pong');
-  router.register('system.status', () => ({
+  router.register('system.ping', () => rpcOk('pong'));
+  router.register('system.status', () => rpcOk({
     uptime: process.uptime(),
     pid: process.pid,
     db: cfg.paths.db,
@@ -35,16 +36,16 @@ async function main(): Promise<void> {
   // Project Scanner
   const projectsRoot = join(homedir(), '.claude', 'projects');
   const scanner = new ProjectScanner(projectsRoot);
-  router.register('project.list', () => scanner.list());
-  router.register('project.history', (params) => {
+  router.register('project.list', async () => rpcOk(await scanner.list()));
+  router.register('project.history', async (params) => {
     const p = (params ?? {}) as { projectId: unknown; limit?: number; offset?: number };
     const projectId = requireString(p.projectId, 'projectId');
-    return scanner.history(projectId, { limit: p.limit, offset: p.offset });
+    return rpcOk(await scanner.history(projectId, { limit: p.limit, offset: p.offset }));
   });
-  router.register('project.transcript', (params) => {
+  router.register('project.transcript', async (params) => {
     const p = (params ?? {}) as { sessionId: unknown; since?: number };
     const sessionId = requireString(p.sessionId, 'sessionId');
-    return scanner.transcript(sessionId, { since: p.since });
+    return rpcOk(await scanner.transcript(sessionId, { since: p.since }));
   });
 
   // Lock Manager
@@ -57,17 +58,24 @@ async function main(): Promise<void> {
   router.register('lock.acquire', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown };
     const instanceId = requireString(p.instanceId, 'instanceId');
-    return lockManager.acquire(instanceId, ctx.clientId);
+    const result = lockManager.acquire(instanceId, ctx.clientId);
+    if (result.ok) return rpcOk({ expiresAt: result.expiresAt });
+    return rpcErr('lock held by other', { owner: result.owner });
   });
   router.register('lock.release', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown };
     const instanceId = requireString(p.instanceId, 'instanceId');
-    return lockManager.release(instanceId, ctx.clientId);
+    const result = lockManager.release(instanceId, ctx.clientId);
+    if (result.ok) return rpcOk({});
+    return rpcErr('not lock owner');
   });
   router.register('lock.heartbeat', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown };
     const instanceId = requireString(p.instanceId, 'instanceId');
-    return lockManager.heartbeat(instanceId, ctx.clientId);
+    const result = lockManager.heartbeat(instanceId, ctx.clientId);
+    if (result.ok) return rpcOk({ expiresAt: result.expiresAt });
+    if (result.expired) return rpcErr('lock expired', { expired: true });
+    return rpcErr('not lock owner');
   });
 
   // runai Bridge — start asynchronously; failure does not crash server
@@ -84,14 +92,14 @@ async function main(): Promise<void> {
       log.error('runai bridge unavailable', { error: msg });
     });
   router.register('runai.tools', async () => {
-    if (!runaiReady) return { ok: false, reason: 'runai unavailable' };
-    return runai.tools();
+    if (!runaiReady) return rpcErr('runai unavailable');
+    return rpcOk(await runai.tools());
   });
   router.register('runai.call', async (params) => {
-    if (!runaiReady) return { ok: false, reason: 'runai unavailable' };
+    if (!runaiReady) return rpcErr('runai unavailable');
     const p = (params ?? {}) as { tool: unknown; args: unknown };
     const tool = requireString(p.tool, 'tool');
-    return runai.call(tool, p.args);
+    return rpcOk(await runai.call(tool, p.args));
   });
 
   log.info('listening', { url: `ws://${host}:${handle.port}` });

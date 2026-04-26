@@ -32,3 +32,15 @@ export type MethodHandler = (params: unknown, ctx: RpcContext) => Promise<unknow
 export interface RpcContext {
   clientId: string;
 }
+
+export type RpcOk<T> = { ok: true; data: T };
+export type RpcErr = { ok: false; reason: string } & Record<string, unknown>;
+export type RpcResult<T> = RpcOk<T> | RpcErr;
+
+export function rpcOk<T>(data: T): RpcOk<T> {
+  return { ok: true, data };
+}
+
+export function rpcErr(reason: string, extra?: Record<string, unknown>): RpcErr {
+  return { ok: false, reason, ...extra };
+}

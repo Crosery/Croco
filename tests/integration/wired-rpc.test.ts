@@ -8,6 +8,7 @@ import { Router } from '../../src/gateway/jsonrpc.js';
 import { startGateway, type GatewayHandle } from '../../src/gateway/server.js';
 import { ProjectScanner } from '../../src/project/scanner.js';
 import { LockManager } from '../../src/lock/manager.js';
+import { rpcOk, rpcErr } from '../../src/types.js';
 
 let handle: GatewayHandle | undefined;
 let dbPath: string;
@@ -73,15 +74,15 @@ describe('Wired RPC end-to-end', () => {
 
     const scanner = new ProjectScanner(projectsRoot);
     const router = new Router();
-    router.register('project.list', () => scanner.list());
+    router.register('project.list', async () => rpcOk(await scanner.list()));
 
     handle = await startGateway({ host: '127.0.0.1', port: 0, router });
     const ws = await connect(`ws://127.0.0.1:${handle.port}`);
 
-    const resp = (await rpc(ws, { jsonrpc: '2.0', id: 1, method: 'project.list' })) as { result: unknown[] };
+    const resp = (await rpc(ws, { jsonrpc: '2.0', id: 1, method: 'project.list' })) as { result: { ok: true; data: { projectId: string }[] } };
 
-    expect(Array.isArray(resp.result)).toBe(true);
-    expect((resp.result as { projectId: string }[])[0]?.projectId).toBe('-tmp-x');
+    expect(resp.result.ok).toBe(true);
+    expect(resp.result.data[0]?.projectId).toBe('-tmp-x');
 
     ws.close();
   });
@@ -96,19 +97,24 @@ describe('Wired RPC end-to-end', () => {
     const lm = new LockManager({ db, broadcast: (n) => handle!.broadcast(n), ttlSeconds: 30 });
     router.register('lock.acquire', (params, ctx) => {
       const { instanceId } = params as { instanceId: string };
-      return lm.acquire(instanceId, ctx.clientId);
+      const result = lm.acquire(instanceId, ctx.clientId);
+      if (result.ok) return rpcOk({ expiresAt: result.expiresAt });
+      return rpcErr('lock held by other', { owner: result.owner });
     });
     router.register('lock.release', (params, ctx) => {
       const { instanceId } = params as { instanceId: string };
-      return lm.release(instanceId, ctx.clientId);
+      const result = lm.release(instanceId, ctx.clientId);
+      if (result.ok) return rpcOk({});
+      return rpcErr('not lock owner');
     });
 
     const ws = await connect(`ws://127.0.0.1:${handle.port}`);
 
-    const acq = (await rpc(ws, { jsonrpc: '2.0', id: 1, method: 'lock.acquire', params: { instanceId: 'i1' } })) as { result: { ok: boolean } };
+    const acq = (await rpc(ws, { jsonrpc: '2.0', id: 1, method: 'lock.acquire', params: { instanceId: 'i1' } })) as { result: { ok: true; data: { expiresAt: number } } };
     expect(acq.result.ok).toBe(true);
+    expect(acq.result.data.expiresAt).toBeGreaterThan(Date.now());
 
-    const rel = (await rpc(ws, { jsonrpc: '2.0', id: 2, method: 'lock.release', params: { instanceId: 'i1' } })) as { result: { ok: boolean } };
+    const rel = (await rpc(ws, { jsonrpc: '2.0', id: 2, method: 'lock.release', params: { instanceId: 'i1' } })) as { result: { ok: true; data: object } };
     expect(rel.result.ok).toBe(true);
 
     ws.close();
