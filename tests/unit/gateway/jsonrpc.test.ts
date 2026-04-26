@@ -42,4 +42,28 @@ describe('JsonRpc Router', () => {
     const resp = await r.handle({ jsonrpc: '2.0', id: 5, method: 'locked' }, ctx);
     expect(resp).toMatchObject({ jsonrpc: '2.0', id: 5, error: { code: 4030, message: 'lock held by other' } });
   });
+
+  it('awaits async handlers and returns the resolved value', async () => {
+    const r = new Router();
+    r.register('async-echo', async (params) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return { got: params };
+    });
+
+    const resp = await r.handle({ jsonrpc: '2.0', id: 6, method: 'async-echo', params: { hi: 2 } }, ctx);
+
+    expect(resp).toEqual({ jsonrpc: '2.0', id: 6, result: { got: { hi: 2 } } });
+  });
+
+  it('returns -32603 when async handler rejects', async () => {
+    const r = new Router();
+    r.register('async-fail', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      throw new Error('async boom');
+    });
+
+    const resp = await r.handle({ jsonrpc: '2.0', id: 7, method: 'async-fail' }, ctx);
+
+    expect(resp).toMatchObject({ jsonrpc: '2.0', id: 7, error: { code: -32603, message: 'async boom' } });
+  });
 });
