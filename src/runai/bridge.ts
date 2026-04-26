@@ -18,25 +18,40 @@ export class RunaiBridge {
   constructor(private readonly opts: RunaiBridgeOpts) {}
 
   async start(): Promise<void> {
-    this.transport = new StdioClientTransport({
+    if (this.client) throw new Error('bridge already started');
+
+    const transport = new StdioClientTransport({
       command: this.opts.runaiBinary,
       args: ['mcp-serve'],
     });
-    this.client = new Client(
+    const client = new Client(
       { name: 'cc-server', version: '0.1.0' },
       { capabilities: {} }
     );
-    await this.client.connect(this.transport);
+    try {
+      await client.connect(transport);
+    } catch (err) {
+      await transport.close().catch(() => {});
+      throw err;
+    }
+    this.transport = transport;
+    this.client = client;
   }
 
   async stop(): Promise<void> {
-    if (this.client) {
-      await this.client.close();
-      this.client = null;
+    const client = this.client;
+    const transport = this.transport;
+    this.client = null;
+    this.transport = null;
+    if (client) {
+      try {
+        await client.close();
+      } catch {
+        // client.close() delegates to transport.close(); if it threw, fall through
+      }
     }
-    if (this.transport) {
-      await this.transport.close();
-      this.transport = null;
+    if (transport) {
+      await transport.close().catch(() => {});
     }
   }
 
