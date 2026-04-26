@@ -128,7 +128,11 @@ describe('SessionManager', () => {
     const lifecycle = broadcasts.filter(
       (b) => (b as { method?: string }).method === 'session.lifecycle'
     );
-    expect(lifecycle.length).toBeGreaterThan(0);
+    // Initial active + 2 restart-active + 1 dead = at least 4 lifecycle events
+    expect(lifecycle.length).toBeGreaterThanOrEqual(4);
+
+    const lastLifecycle = lifecycle[lifecycle.length - 1] as { params: { status: string } };
+    expect(lastLifecycle.params.status).toBe('dead');
 
     const row = db!.prepare('SELECT status FROM instances WHERE id = ?').get(meta.id) as { status: string };
     expect(row.status).toBe('dead');
