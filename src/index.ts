@@ -87,8 +87,11 @@ async function main(): Promise<void> {
     console.log(`[cc-server] received ${sig}, shutting down`);
     lockManager.stop();
     await runai.stop().catch(() => {});
-    await handle.close();
-    db.close();
+    try {
+      await handle.close();
+    } finally {
+      db.close();
+    }
     process.exit(0);
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
