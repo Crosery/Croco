@@ -51,7 +51,7 @@ async function main(): Promise<void> {
     broadcast: (n) => handle.broadcast(n),
     ttlSeconds: cfg.lock.ttl_seconds,
   });
-  lockManager.startTtlScanner(5000);
+  lockManager.startTtlScanner(cfg.lock.scan_interval_ms);
   router.register('lock.acquire', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown };
     const instanceId = requireString(p.instanceId, 'instanceId');

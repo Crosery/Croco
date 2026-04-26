@@ -5,7 +5,7 @@ import { parse as parseToml } from '@iarna/toml';
 
 export interface Config {
   listen: { address: string; port: number };
-  lock: { ttl_seconds: number };
+  lock: { ttl_seconds: number; scan_interval_ms: number };
   client: { grace_seconds: number };
   restart: { auto_resume_window_minutes: number; crash_burst_limit: number };
   paths: { claude_binary: string; runai_binary: string; db: string };
@@ -13,7 +13,7 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = {
   listen: { address: 'auto', port: 7777 },
-  lock: { ttl_seconds: 30 },
+  lock: { ttl_seconds: 30, scan_interval_ms: 5000 },
   client: { grace_seconds: 30 },
   restart: { auto_resume_window_minutes: 30, crash_burst_limit: 3 },
   paths: {

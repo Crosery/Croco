@@ -47,6 +47,7 @@ ttl_seconds = 60
     expect(DEFAULT_CONFIG.paths.claude_binary).toBe('claude');
     expect(DEFAULT_CONFIG.paths.runai_binary).toBe('runai');
     expect(DEFAULT_CONFIG.paths.db).toContain('cc-server');
+    expect(DEFAULT_CONFIG.lock.scan_interval_ms).toBe(5000);
   });
 
   it('does not leak DEFAULT_CONFIG reference when file is missing', () => {
