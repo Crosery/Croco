@@ -71,8 +71,31 @@ describe('WS Gateway', () => {
     const b = (await rpc(ws, { jsonrpc: '2.0', id: 2, method: 'whoami' })) as { result: string };
 
     expect(a.result).toBe(b.result);
-    expect(typeof a.result).toBe('string');
-    expect(a.result.length).toBeGreaterThan(0);
+    expect(a.result).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    );
+    ws.close();
+  });
+
+  it('returns -32700 for malformed JSON', async () => {
+    const router = new Router();
+    handle = await startGateway({ host: '127.0.0.1', port: 0, router });
+
+    const ws = await connect(`ws://127.0.0.1:${handle.port}`);
+
+    const respPromise = new Promise<unknown>((resolve, reject) => {
+      ws.once('message', (data) => {
+        try {
+          resolve(JSON.parse(data.toString()));
+        } catch (e) {
+          reject(e);
+        }
+      });
+    });
+    ws.send('not valid json {{{');
+    const resp = await respPromise;
+
+    expect(resp).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32700 } });
     ws.close();
   });
 });
