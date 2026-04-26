@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import type { DbHandle } from '../db/client.js';
 import { rootLogger } from '../log.js';
 import { SdkProcess } from './sdk-process.js';
@@ -84,8 +83,6 @@ export class SessionManager {
       lastActiveAt: now,
       killedByUser: false,
     };
-
-    mkdirSync(opts.cwd, { recursive: true });
 
     this.instances.set(id, state);
     this.attachListeners(state);

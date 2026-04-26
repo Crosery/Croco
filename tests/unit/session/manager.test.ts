@@ -56,9 +56,9 @@ describe('SessionManager', () => {
 
   it('list() returns all instances ordered by lastActiveAt desc', async () => {
     const m = makeManager();
-    const a = await m.create({ cwd: '/tmp/a', model: 'm' });
+    const a = await m.create({ cwd: '/tmp', model: 'm' });
     await new Promise((r) => setTimeout(r, 5));
-    const b = await m.create({ cwd: '/tmp/b', model: 'm' });
+    const b = await m.create({ cwd: '/tmp', model: 'm' });
 
     const list = m.list();
     expect(list[0]!.id).toBe(b.id);
