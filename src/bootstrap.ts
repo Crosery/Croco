@@ -61,7 +61,13 @@ export async function bootstrap(): Promise<BootstrapResult> {
   const router = new Router();
 
   const host = cfg.listen.address === 'auto' ? '127.0.0.1' : cfg.listen.address;
-  const handle = await startGateway({ host, port: cfg.listen.port, router });
+  const handle = await startGateway({
+    host,
+    port: cfg.listen.port,
+    router,
+    db,
+    graceSeconds: cfg.client.grace_seconds,
+  });
 
   const projectsRoot = join(homedir(), '.claude', 'projects');
   const scanner = new ProjectScanner(projectsRoot);
