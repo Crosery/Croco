@@ -90,6 +90,16 @@ export class LockManager {
     return { ok: true, expiresAt };
   }
 
+  getOwner(instanceId: string): string | null {
+    const now = Date.now();
+    const row = this.opts.db
+      .prepare('SELECT client_id, expires_at FROM locks WHERE instance_id = ?')
+      .get(instanceId) as { client_id: string; expires_at: number } | undefined;
+    if (!row) return null;
+    if (row.expires_at <= now) return null;
+    return row.client_id;
+  }
+
   startTtlScanner(intervalMs: number): void {
     if (this.timer) return;
     this.timer = setInterval(() => this.sweepExpired(), intervalMs);

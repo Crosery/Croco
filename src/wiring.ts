@@ -86,10 +86,14 @@ export function wireRoutes(deps: Deps): void {
     const model = requireString(p.model, 'model');
     return rpcOk(await sessionManager.create({ cwd, model, resumeFromSessionId: p.resumeFromSessionId }));
   });
-  router.register('session.send', (params) => {
+  router.register('session.send', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown; content: unknown };
     const instanceId = requireString(p.instanceId, 'instanceId');
     const content = requireString(p.content, 'content');
+    const owner = lockManager.getOwner(instanceId);
+    if (owner !== ctx.clientId) {
+      throw new RpcError(4030, 'must hold lock to send');
+    }
     sessionManager.send(instanceId, content);
     return rpcOk({});
   });
