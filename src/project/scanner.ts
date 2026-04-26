@@ -24,6 +24,7 @@ export class ProjectScanner {
       out.push({
         projectId: dir.name,
         cwd: decodeProjectId(dir.name),
+        cwdIsLossy: true,
         sessionCount: sessions.length,
         lastActiveAt,
       });
@@ -148,12 +149,21 @@ export class ProjectScanner {
 /**
  * Decode a project directory name back to a cwd path.
  *
- * KNOWN LIMITATION: CC's encoding replaces '/' with '-', which is lossy for paths
- * containing '-' (e.g. '/Users/foo/my-project' encodes to '-Users-foo-my-project'
- * and decodes back to '/Users/foo/my/project'). We accept this limitation because
- * CC itself has the same one — there's no way to distinguish original '-' from
- * encoded '/' without an out-of-band index. Callers should use decoded cwd as a
- * display hint, not as a canonical path.
+ * KNOWN LIMITATION (severe — empirically observed via real CC project dirs):
+ *   CC's encoding replaces multiple chars with '-', not just '/'. Confirmed cases:
+ *   - '/' → '-'
+ *   - '_' → '-'   (e.g. '/Users/foo/work_file' encodes to '-Users-foo-work-file')
+ *   Likely also '.' and other non-alphanum, but not exhaustively verified.
+ *
+ *   Decoding is one-way lossy: '-Users-foo-work-file-AI-Crosery' decodes to
+ *   '/Users/foo/work/file/AI/Crosery' — which is NOT the original cwd
+ *   '/Users/foo/work_file/AI-Crosery'. There's no reliable inverse without an
+ *   out-of-band index of original cwds.
+ *
+ *   Callers MUST treat decoded `cwd` as display-only. The `cwdIsLossy: true`
+ *   flag on ProjectMeta makes this explicit. For canonical cwd, store the
+ *   user-supplied path at session.create time (v2 — instances table already
+ *   has cwd column, accurate for cc-server-created instances).
  */
 function decodeProjectId(id: string): string {
   return id.replace(/-/g, '/');
