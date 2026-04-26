@@ -12,7 +12,7 @@ describe('ProjectScanner', () => {
     const projects = await scanner.list();
 
     const ids = projects.map((p) => p.projectId).sort();
-    expect(ids).toEqual(['-tmp-bar', '-tmp-foo']);
+    expect(ids).toEqual(['-tmp-bar', '-tmp-baz', '-tmp-foo']);
   });
 
   it('decodes projectId back to cwd', async () => {
@@ -48,8 +48,10 @@ describe('ProjectScanner', () => {
 
   it('transcript skips malformed lines without throwing', async () => {
     const scanner = new ProjectScanner(FIXTURE_ROOT);
-    const entries = await scanner.transcript('02def-2026');
-    expect(entries).toHaveLength(3);
+    const entries = await scanner.transcript('03mal-2026');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]!.timestamp).toBe(Date.parse('2026-04-23T08:00:00.000Z'));
+    expect(entries[1]!.timestamp).toBe(Date.parse('2026-04-23T08:00:01.000Z'));
   });
 
   it('returns [] for unknown projectId', async () => {
