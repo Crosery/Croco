@@ -2,11 +2,18 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, defaultConfigPath } from './config.js';
 import { openDb } from './db/client.js';
-import { Router } from './gateway/jsonrpc.js';
+import { Router, RpcError } from './gateway/jsonrpc.js';
 import { startGateway } from './gateway/server.js';
 import { ProjectScanner } from './project/scanner.js';
 import { LockManager } from './lock/manager.js';
 import { RunaiBridge } from './runai/bridge.js';
+
+function requireString(value: unknown, name: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new RpcError(-32602, `${name} required (string)`);
+  }
+  return value;
+}
 
 async function main(): Promise<void> {
   const cfg = loadConfig(process.env.CC_SERVER_CONFIG ?? defaultConfigPath());
@@ -28,12 +35,14 @@ async function main(): Promise<void> {
   const scanner = new ProjectScanner(projectsRoot);
   router.register('project.list', () => scanner.list());
   router.register('project.history', (params) => {
-    const { projectId, limit, offset } = (params ?? {}) as { projectId: string; limit?: number; offset?: number };
-    return scanner.history(projectId, { limit, offset });
+    const p = (params ?? {}) as { projectId: unknown; limit?: number; offset?: number };
+    const projectId = requireString(p.projectId, 'projectId');
+    return scanner.history(projectId, { limit: p.limit, offset: p.offset });
   });
   router.register('project.transcript', (params) => {
-    const { sessionId, since } = (params ?? {}) as { sessionId: string; since?: number };
-    return scanner.transcript(sessionId, { since });
+    const p = (params ?? {}) as { sessionId: unknown; since?: number };
+    const sessionId = requireString(p.sessionId, 'sessionId');
+    return scanner.transcript(sessionId, { since: p.since });
   });
 
   // Lock Manager
@@ -44,15 +53,18 @@ async function main(): Promise<void> {
   });
   lockManager.startTtlScanner(5000);
   router.register('lock.acquire', (params, ctx) => {
-    const { instanceId } = (params ?? {}) as { instanceId: string };
+    const p = (params ?? {}) as { instanceId: unknown };
+    const instanceId = requireString(p.instanceId, 'instanceId');
     return lockManager.acquire(instanceId, ctx.clientId);
   });
   router.register('lock.release', (params, ctx) => {
-    const { instanceId } = (params ?? {}) as { instanceId: string };
+    const p = (params ?? {}) as { instanceId: unknown };
+    const instanceId = requireString(p.instanceId, 'instanceId');
     return lockManager.release(instanceId, ctx.clientId);
   });
   router.register('lock.heartbeat', (params, ctx) => {
-    const { instanceId } = (params ?? {}) as { instanceId: string };
+    const p = (params ?? {}) as { instanceId: unknown };
+    const instanceId = requireString(p.instanceId, 'instanceId');
     return lockManager.heartbeat(instanceId, ctx.clientId);
   });
 
@@ -75,8 +87,9 @@ async function main(): Promise<void> {
   });
   router.register('runai.call', async (params) => {
     if (!runaiReady) return { ok: false, reason: 'runai unavailable' };
-    const { tool, args } = (params ?? {}) as { tool: string; args: unknown };
-    return runai.call(tool, args);
+    const p = (params ?? {}) as { tool: unknown; args: unknown };
+    const tool = requireString(p.tool, 'tool');
+    return runai.call(tool, p.args);
   });
 
   console.log(`[cc-server] listening on ws://${host}:${handle.port}`);
