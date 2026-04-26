@@ -8,6 +8,7 @@ import { ProjectScanner } from './project/scanner.js';
 import { LockManager } from './lock/manager.js';
 import { RunaiBridge } from './runai/bridge.js';
 import { SessionManager } from './session/manager.js';
+import { MetricParser } from './metric/parser.js';
 import { rootLogger } from './log.js';
 import { wireRoutes, type Deps } from './wiring.js';
 
@@ -23,6 +24,7 @@ export interface BootstrapResult {
   runai: RunaiBridge;
   sessionManager: SessionManager;
   isRunaiReady: () => boolean;
+  metricParser: MetricParser;
 }
 
 async function autoResumeOnStartup(
@@ -93,16 +95,23 @@ export async function bootstrap(): Promise<BootstrapResult> {
     });
   const isRunaiReady = (): boolean => runai.isAlive();
 
+  const metricParser = new MetricParser({
+    broadcast: (n, p) => handle.broadcast(n, p),
+    getSubscribers: (instanceId, kind) => sessionManager?.getSubscribers(instanceId, kind ?? 'metric') ?? new Set(),
+  });
+
   sessionManager = new SessionManager({
     db,
     broadcast: (n, predicate) => handle.broadcast(n, predicate),
     claudeBinary: cfg.paths.claude_binary,
     crashWindowMs: 60_000,
     crashThreshold: cfg.restart.crash_burst_limit,
+    onInstanceCreated: (id, cwd, emitter) => metricParser.attach(id, cwd, emitter),
+    onInstanceDead: (id) => metricParser.detach(id),
   });
   const mgr = sessionManager;
 
-  const deps: Deps = { router, scanner, lockManager, runai, sessionManager: mgr, cfg, isRunaiReady };
+  const deps: Deps = { router, scanner, lockManager, runai, sessionManager: mgr, cfg, isRunaiReady, metricParser };
   wireRoutes(deps);
 
   await autoResumeOnStartup(db, mgr, cfg.restart.auto_resume_window_minutes);
@@ -111,5 +120,5 @@ export async function bootstrap(): Promise<BootstrapResult> {
   log.info('db opened', { path: cfg.paths.db });
   log.info('projects root', { path: projectsRoot });
 
-  return { cfg, db, router, handle, scanner, lockManager, runai, sessionManager: mgr, isRunaiReady };
+  return { cfg, db, router, handle, scanner, lockManager, runai, sessionManager: mgr, isRunaiReady, metricParser };
 }

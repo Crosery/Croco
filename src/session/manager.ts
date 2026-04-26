@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import type { DbHandle } from '../db/client.js';
 import { rootLogger } from '../log.js';
 import { SdkProcess } from './sdk-process.js';
@@ -13,6 +14,8 @@ export interface SessionManagerOpts {
   claudeBinary: string;
   crashWindowMs: number;
   crashThreshold: number;
+  onInstanceCreated?: (instanceId: string, cwd: string, emitter: EventEmitter) => void;
+  onInstanceDead?: (instanceId: string) => void;
 }
 
 interface InstanceState {
@@ -102,6 +105,7 @@ export class SessionManager {
     this.instances.set(id, state);
     this.attachListeners(state);
     proc.start();
+    this.opts.onInstanceCreated?.(id, opts.cwd, proc);
 
     this.opts.db
       .prepare(
@@ -157,6 +161,16 @@ export class SessionManager {
     for (const subs of this.subscribersByInstance.values()) {
       subs.delete(clientId);
     }
+  }
+
+  getSubscribers(instanceId: string, kind: 'stream' | 'metric'): Set<string> {
+    const subs = this.subscribersByInstance.get(instanceId);
+    if (!subs) return new Set();
+    const ids = new Set<string>();
+    for (const [clientId, k] of subs) {
+      if (k === kind || k === 'both') ids.add(clientId);
+    }
+    return ids;
   }
 
   async stopAll(): Promise<void> {
@@ -250,6 +264,7 @@ export class SessionManager {
     this.opts.db
       .prepare('UPDATE instances SET status = ?, pid = NULL WHERE id = ?')
       .run('dead', state.id);
+    this.opts.onInstanceDead?.(state.id);
     this.broadcastLifecycle(state.id, 'dead', { reason });
   }
 

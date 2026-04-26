@@ -75,6 +75,7 @@ describe('Lock enforcement on session.send', () => {
       sessionManager: mgr,
       cfg: { lock: {}, paths: {} } as never,
       isRunaiReady: () => false,
+      metricParser: undefined as never,
     });
 
     const ws = await connect(`ws://127.0.0.1:${handle.port}/?clientId=cA`);
@@ -118,6 +119,7 @@ describe('Lock enforcement on session.send', () => {
       sessionManager: mgr,
       cfg: { lock: {}, paths: {} } as never,
       isRunaiReady: () => false,
+      metricParser: undefined as never,
     });
 
     const ws = await connect(`ws://127.0.0.1:${handle.port}/?clientId=cB`);

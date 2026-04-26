@@ -5,6 +5,7 @@ import type { ProjectScanner } from './project/scanner.js';
 import type { LockManager } from './lock/manager.js';
 import type { RunaiBridge } from './runai/bridge.js';
 import type { SessionManager } from './session/manager.js';
+import type { MetricParser } from './metric/parser.js';
 
 export interface Deps {
   router: Router;
@@ -14,6 +15,7 @@ export interface Deps {
   sessionManager: SessionManager;
   cfg: Config;
   isRunaiReady: () => boolean;
+  metricParser: MetricParser;
 }
 
 function requireString(value: unknown, name: string): string {
@@ -24,7 +26,7 @@ function requireString(value: unknown, name: string): string {
 }
 
 export function wireRoutes(deps: Deps): void {
-  const { router, scanner, lockManager, runai, sessionManager, cfg, isRunaiReady } = deps;
+  const { router, scanner, lockManager, runai, sessionManager, cfg, isRunaiReady, metricParser } = deps;
 
   router.register('system.ping', () => rpcOk('pong'));
   router.register('system.status', () => rpcOk({
@@ -117,5 +119,13 @@ export function wireRoutes(deps: Deps): void {
     const instanceId = requireString(p.instanceId, 'instanceId');
     sessionManager.unsubscribe(ctx.clientId, instanceId);
     return rpcOk({});
+  });
+
+  router.register('metric.snapshot', (params) => {
+    const p = (params ?? {}) as { instanceId: unknown };
+    const instanceId = requireString(p.instanceId, 'instanceId');
+    const snap = metricParser.snapshot(instanceId);
+    if (!snap) return rpcErr('instance not found');
+    return rpcOk(snap);
   });
 }
