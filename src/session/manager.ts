@@ -153,6 +153,12 @@ export class SessionManager {
     this.subscribersByInstance.get(instanceId)?.delete(clientId);
   }
 
+  handleClientExpire(clientId: string): void {
+    for (const subs of this.subscribersByInstance.values()) {
+      subs.delete(clientId);
+    }
+  }
+
   async stopAll(): Promise<void> {
     this.shuttingDown = true;
     for (const state of this.instances.values()) {

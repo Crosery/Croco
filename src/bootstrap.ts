@@ -61,12 +61,14 @@ export async function bootstrap(): Promise<BootstrapResult> {
   const router = new Router();
 
   const host = cfg.listen.address === 'auto' ? '127.0.0.1' : cfg.listen.address;
+  let sessionManager: SessionManager | null = null;
   const handle = await startGateway({
     host,
     port: cfg.listen.port,
     router,
     db,
     graceSeconds: cfg.client.grace_seconds,
+    onClientExpire: (clientId) => sessionManager?.handleClientExpire(clientId),
   });
 
   const projectsRoot = join(homedir(), '.claude', 'projects');
@@ -92,22 +94,23 @@ export async function bootstrap(): Promise<BootstrapResult> {
     });
   const isRunaiReady = (): boolean => runaiReady;
 
-  const sessionManager = new SessionManager({
+  sessionManager = new SessionManager({
     db,
     broadcast: (n, predicate) => handle.broadcast(n, predicate),
     claudeBinary: cfg.paths.claude_binary,
     crashWindowMs: 60_000,
     crashThreshold: cfg.restart.crash_burst_limit,
   });
+  const mgr = sessionManager;
 
-  const deps: Deps = { router, scanner, lockManager, runai, sessionManager, cfg, isRunaiReady };
+  const deps: Deps = { router, scanner, lockManager, runai, sessionManager: mgr, cfg, isRunaiReady };
   wireRoutes(deps);
 
-  await autoResumeOnStartup(db, sessionManager, cfg.restart.auto_resume_window_minutes);
+  await autoResumeOnStartup(db, mgr, cfg.restart.auto_resume_window_minutes);
 
   log.info('listening', { url: `ws://${host}:${handle.port}` });
   log.info('db opened', { path: cfg.paths.db });
   log.info('projects root', { path: projectsRoot });
 
-  return { cfg, db, router, handle, scanner, lockManager, runai, sessionManager, isRunaiReady };
+  return { cfg, db, router, handle, scanner, lockManager, runai, sessionManager: mgr, isRunaiReady };
 }

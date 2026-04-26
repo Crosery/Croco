@@ -13,6 +13,7 @@ export interface GatewayConfig {
   router: Router;
   db?: DbHandle;
   graceSeconds?: number;
+  onClientExpire?: (clientId: string) => void;
 }
 
 export interface GatewayHandle {
@@ -52,6 +53,7 @@ export async function startGateway(cfg: GatewayConfig): Promise<GatewayHandle> {
         log.warn('failed to clean subscriptions', { clientId, error: err instanceof Error ? err.message : String(err) });
       }
     }
+    cfg.onClientExpire?.(clientId);
     log.info('client expired (grace timeout)', { clientId });
   }
 

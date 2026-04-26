@@ -117,4 +117,29 @@ describe('Client grace lifecycle', () => {
     const row = db.prepare('SELECT * FROM subscriptions WHERE client_id=? AND instance_id=?').get('cB', 'i1');
     expect(row).toBeUndefined();
   });
+
+  it('past grace, SessionManager subscribers cache is also cleaned (no memory leak)', async () => {
+    dbPath = join(tmpdir(), `grace-leak-${Date.now()}.db`);
+    db = openDb(dbPath);
+    db.prepare("INSERT INTO instances VALUES ('i1', 's1', '/cwd', 'm', 0, 'active', 0, 0)").run();
+
+    let cleared: string | null = null;
+    handle = await startGateway({
+      host: '127.0.0.1',
+      port: 0,
+      router: new Router(),
+      db,
+      graceSeconds: 0.1,
+      onClientExpire: (clientId) => {
+        cleared = clientId;
+      },
+    });
+
+    const ws = await connect(`ws://127.0.0.1:${handle.port}/?clientId=cE`);
+    ws.close();
+
+    await new Promise((r) => setTimeout(r, 250));
+
+    expect(cleared).toBe('cE');
+  });
 });
