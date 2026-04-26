@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Router } from '../../../src/gateway/jsonrpc.js';
+import { Router, RpcError } from '../../../src/gateway/jsonrpc.js';
 
 const ctx = { clientId: 'c1' };
 
@@ -35,7 +35,6 @@ describe('JsonRpc Router', () => {
   });
 
   it('passes a custom error code thrown via RpcError', async () => {
-    const { RpcError } = await import('../../../src/gateway/jsonrpc.js');
     const r = new Router();
     r.register('locked', () => {
       throw new RpcError(4030, 'lock held by other');
