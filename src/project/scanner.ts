@@ -145,6 +145,16 @@ export class ProjectScanner {
   }
 }
 
+/**
+ * Decode a project directory name back to a cwd path.
+ *
+ * KNOWN LIMITATION: CC's encoding replaces '/' with '-', which is lossy for paths
+ * containing '-' (e.g. '/Users/foo/my-project' encodes to '-Users-foo-my-project'
+ * and decodes back to '/Users/foo/my/project'). We accept this limitation because
+ * CC itself has the same one — there's no way to distinguish original '-' from
+ * encoded '/' without an out-of-band index. Callers should use decoded cwd as a
+ * display hint, not as a canonical path.
+ */
 function decodeProjectId(id: string): string {
   return id.replace(/-/g, '/');
 }
