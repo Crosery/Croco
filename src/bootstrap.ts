@@ -82,17 +82,16 @@ export async function bootstrap(): Promise<BootstrapResult> {
   lockManager.startTtlScanner(cfg.lock.scan_interval_ms);
 
   const runai = new RunaiBridge({ runaiBinary: cfg.paths.runai_binary });
-  let runaiReady = false;
+  runai.setBroadcast((n) => handle.broadcast(n));
   runai
     .start()
     .then(() => {
-      runaiReady = true;
       log.info('runai bridge ready');
     })
     .catch((err: unknown) => {
       log.error('runai bridge unavailable', { error: err instanceof Error ? err.message : String(err) });
     });
-  const isRunaiReady = (): boolean => runaiReady;
+  const isRunaiReady = (): boolean => runai.isAlive();
 
   sessionManager = new SessionManager({
     db,
