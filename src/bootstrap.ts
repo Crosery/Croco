@@ -58,7 +58,13 @@ export async function bootstrap(): Promise<BootstrapResult> {
   const cfg = loadConfig(process.env.CC_SERVER_CONFIG ?? defaultConfigPath());
   const db = openDb(cfg.paths.db);
 
+  // Clear stale state on startup. Locks per spec 6.3. Subscriptions also cleared:
+  // there's no signal whether the previous shutdown was graceful, so clearing on
+  // every startup prevents stale rows accumulating across hard crashes.
+  // Trade-off: clients who were within grace at hard crash lose subscriptions
+  // (acceptable — they reconnect and re-subscribe).
   db.prepare('DELETE FROM locks').run();
+  db.prepare('DELETE FROM subscriptions').run();
 
   const router = new Router();
 
