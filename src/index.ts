@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, defaultConfigPath } from './config.js';
+import { rootLogger } from './log.js';
+const log = rootLogger;
 import { openDb } from './db/client.js';
 import { Router, RpcError } from './gateway/jsonrpc.js';
 import { startGateway } from './gateway/server.js';
@@ -75,11 +77,11 @@ async function main(): Promise<void> {
     .start()
     .then(() => {
       runaiReady = true;
-      console.log('[cc-server] runai bridge ready');
+      log.info('runai bridge ready');
     })
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error('[cc-server] runai bridge unavailable:', msg);
+      log.error('runai bridge unavailable', { error: msg });
     });
   router.register('runai.tools', async () => {
     if (!runaiReady) return { ok: false, reason: 'runai unavailable' };
@@ -92,12 +94,12 @@ async function main(): Promise<void> {
     return runai.call(tool, p.args);
   });
 
-  console.log(`[cc-server] listening on ws://${host}:${handle.port}`);
-  console.log(`[cc-server] db: ${cfg.paths.db}`);
-  console.log(`[cc-server] projects: ${projectsRoot}`);
+  log.info('listening', { url: `ws://${host}:${handle.port}` });
+  log.info('db opened', { path: cfg.paths.db });
+  log.info('projects root', { path: projectsRoot });
 
   const shutdown = async (sig: string): Promise<void> => {
-    console.log(`[cc-server] received ${sig}, shutting down`);
+    log.info('shutdown signal', { signal: sig });
     lockManager.stop();
     await runai.stop().catch(() => {});
     try {
@@ -112,6 +114,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  console.error('[cc-server] fatal:', e);
+  log.error('fatal', { error: e instanceof Error ? e.message : String(e) });
   process.exit(1);
 });

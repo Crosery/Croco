@@ -1,4 +1,6 @@
 import type { DbHandle } from '../db/client.js';
+import { rootLogger } from '../log.js';
+const log = rootLogger.child('lock');
 
 export interface AcquireResult {
   ok: boolean;
@@ -118,7 +120,7 @@ export class LockManager {
         params: { instanceId, owner },
       });
     } catch (err) {
-      console.error('[LockManager] broadcast failed:', err);
+      log.error('broadcast failed', { error: err instanceof Error ? err.message : String(err) });
     }
   }
 }

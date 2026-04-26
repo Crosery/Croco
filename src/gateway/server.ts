@@ -2,6 +2,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { Router } from './jsonrpc.js';
+import { rootLogger } from '../log.js';
+const log = rootLogger.child('gateway');
 
 export interface GatewayConfig {
   host: string;
@@ -30,7 +32,7 @@ export async function startGateway(cfg: GatewayConfig): Promise<GatewayHandle> {
   });
 
   wss.on('error', (err) => {
-    console.error('[gateway] server error:', err);
+    log.error('server error', { error: err instanceof Error ? err.message : String(err) });
   });
 
   wss.on('connection', (ws) => {
@@ -58,7 +60,7 @@ export async function startGateway(cfg: GatewayConfig): Promise<GatewayHandle> {
     ws.on('close', () => clients.delete(ws));
 
     ws.on('error', (err) => {
-      console.error(`[gateway] client ${clientId} error:`, err.message);
+      log.error('client error', { clientId, error: err.message });
     });
   });
 
