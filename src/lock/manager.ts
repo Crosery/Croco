@@ -111,10 +111,14 @@ export class LockManager {
   }
 
   private broadcastChange(instanceId: string, owner: string | null): void {
-    this.opts.broadcast({
-      jsonrpc: '2.0',
-      method: 'lock.changed',
-      params: { instanceId, owner },
-    });
+    try {
+      this.opts.broadcast({
+        jsonrpc: '2.0',
+        method: 'lock.changed',
+        params: { instanceId, owner },
+      });
+    } catch (err) {
+      console.error('[LockManager] broadcast failed:', err);
+    }
   }
 }
