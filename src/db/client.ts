@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { mkdirSync, existsSync } from 'node:fs';
 import { SCHEMA_SQL } from './schema.js';
 
-export type DbHandle = ReturnType<typeof Database>;
+export type DbHandle = Database.Database;
 
 export function openDb(path: string): DbHandle {
   const dir = dirname(path);
