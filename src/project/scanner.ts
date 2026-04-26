@@ -39,7 +39,7 @@ export class ProjectScanner {
     const files = await this.listSessionFiles(projectDir);
     const metas: SessionMeta[] = [];
     for (const f of files) {
-      const meta = await this.readSessionMeta(projectId, f.path, f.mtime, f.size);
+      const meta = await this.readSessionMeta(projectId, f.sessionId, f.path, f.mtime, f.size);
       metas.push(meta);
     }
     metas.sort((a, b) => b.mtime - a.mtime);
@@ -97,11 +97,11 @@ export class ProjectScanner {
 
   private async readSessionMeta(
     projectId: string,
+    sessionId: string,
     filePath: string,
     mtime: number,
     size: number
   ): Promise<SessionMeta> {
-    const sessionId = filePath.split('/').pop()!.replace(/\.jsonl$/, '');
     const content = await readFile(filePath, 'utf-8');
     const lines = content.split('\n').filter((l) => l.length > 0);
     let firstMessageAt: number | null = null;
