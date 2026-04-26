@@ -111,7 +111,7 @@ describe('LockManager', () => {
     lm.release('i1', 'client-A');
 
     expect(broadcastCalls).toHaveLength(1);
-    expect(broadcastCalls[0]).toMatchObject({
+    expect(broadcastCalls[0]!).toMatchObject({
       method: 'lock.changed',
       params: { instanceId: 'i1', owner: null },
     });
@@ -123,7 +123,7 @@ describe('LockManager', () => {
     lm.acquire('i1', 'client-A');
 
     expect(broadcastCalls).toHaveLength(1);
-    expect(broadcastCalls[0]).toMatchObject({
+    expect(broadcastCalls[0]!).toMatchObject({
       method: 'lock.changed',
       params: { instanceId: 'i1', owner: 'client-A' },
     });

@@ -10,10 +10,13 @@ import { LockManager } from '../../src/lock/manager.js';
 
 let handle: GatewayHandle | undefined;
 let dbPath: string;
+let db: ReturnType<typeof openDb> | undefined;
 
 afterEach(async () => {
   await handle?.close();
   handle = undefined;
+  db?.close();
+  db = undefined;
   if (dbPath && existsSync(dbPath)) unlinkSync(dbPath);
 });
 
@@ -28,7 +31,7 @@ function connect(url: string): Promise<WebSocket> {
 describe('Lock broadcast end-to-end', () => {
   it('client B subscribes and receives lock.changed when A acquires', async () => {
     dbPath = join(tmpdir(), `cc-server-lock-int-${Date.now()}.db`);
-    const db = openDb(dbPath);
+    db = openDb(dbPath);
     db.prepare("INSERT INTO instances VALUES ('i1', 's1', '/cwd', 'm1', 100, 'active', 0, 0)").run();
 
     const router = new Router();
@@ -66,6 +69,5 @@ describe('Lock broadcast end-to-end', () => {
 
     wsA.close();
     wsB.close();
-    db.close();
   });
 });
