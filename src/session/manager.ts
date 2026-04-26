@@ -31,6 +31,7 @@ interface InstanceState {
 
 export class SessionManager {
   private instances = new Map<string, InstanceState>();
+  private shuttingDown = false;
 
   constructor(private readonly opts: SessionManagerOpts) {}
 
@@ -136,6 +137,7 @@ export class SessionManager {
   }
 
   async stopAll(): Promise<void> {
+    this.shuttingDown = true;
     for (const state of this.instances.values()) {
       state.killedByUser = true;
       state.process.kill('SIGTERM');
@@ -182,6 +184,11 @@ export class SessionManager {
 
   private handleExit(state: InstanceState, info: SdkExit): void {
     log.info('process exit', { id: state.id, code: info.code, signal: info.signal, killedByUser: state.killedByUser });
+
+    if (this.shuttingDown) {
+      log.debug('ignoring exit during shutdown', { id: state.id });
+      return;
+    }
 
     if (state.killedByUser) {
       this.markDead(state, 'killed');
