@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-04-20T10:00:00.000Z","message":{"role":"user","content":"hello"}}
+{"type":"assistant","timestamp":"2026-04-20T10:00:01.000Z","message":{"role":"assistant","content":"hi"}}

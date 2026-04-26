@@ -1,0 +1,3 @@
+{"type":"user","timestamp":"2026-04-22T15:30:00.000Z","message":{"role":"user","content":"who are you"}}
+{"type":"assistant","timestamp":"2026-04-22T15:30:02.000Z","message":{"role":"assistant","content":"Claude"}}
+{"type":"user","timestamp":"2026-04-22T15:31:00.000Z","message":{"role":"user","content":"thanks"}}
