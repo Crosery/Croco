@@ -48,4 +48,48 @@ ttl_seconds = 60
     expect(DEFAULT_CONFIG.paths.runai_binary).toBe('runai');
     expect(DEFAULT_CONFIG.paths.db).toContain('cc-server');
   });
+
+  it('does not leak DEFAULT_CONFIG reference when file is missing', () => {
+    dir = mkdtempSync(join(tmpdir(), 'cc-server-cfg-'));
+    const cfg1 = loadConfig(join(dir, 'nonexistent.toml'));
+    cfg1.listen.port = 9999;
+
+    const cfg2 = loadConfig(join(dir, 'still-nonexistent.toml'));
+    expect(cfg2.listen.port).toBe(7777);
+    expect(DEFAULT_CONFIG.listen.port).toBe(7777);
+  });
+
+  it('ignores unknown TOML sections without throwing', () => {
+    dir = mkdtempSync(join(tmpdir(), 'cc-server-cfg-'));
+    const path = join(dir, 'config.toml');
+    writeFileSync(
+      path,
+      `
+[foobar]
+x = 1
+
+[listen]
+port = 8888
+`
+    );
+    const cfg = loadConfig(path);
+    expect(cfg.listen.port).toBe(8888);
+    expect(cfg.lock.ttl_seconds).toBe(DEFAULT_CONFIG.lock.ttl_seconds);
+  });
+
+  it('ignores top-level TOML scalars without throwing', () => {
+    dir = mkdtempSync(join(tmpdir(), 'cc-server-cfg-'));
+    const path = join(dir, 'config.toml');
+    writeFileSync(
+      path,
+      `
+port = 9090
+
+[listen]
+port = 7000
+`
+    );
+    const cfg = loadConfig(path);
+    expect(cfg.listen.port).toBe(7000);
+  });
 });

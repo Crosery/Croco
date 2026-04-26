@@ -24,17 +24,18 @@ export const DEFAULT_CONFIG: Config = {
 };
 
 export function loadConfig(path: string): Config {
-  if (!existsSync(path)) return DEFAULT_CONFIG;
+  if (!existsSync(path)) return structuredClone(DEFAULT_CONFIG);
   const raw = readFileSync(path, 'utf-8');
   const parsed = parseToml(raw) as Record<string, Record<string, unknown>>;
   return mergeConfig(DEFAULT_CONFIG, parsed);
 }
 
 function mergeConfig(base: Config, override: Record<string, Record<string, unknown>>): Config {
-  const out = JSON.parse(JSON.stringify(base)) as Config;
+  const out = structuredClone(base);
   for (const section of Object.keys(override) as (keyof Config)[]) {
     const ov = override[section as string];
-    if (!ov) continue;
+    if (ov === undefined || ov === null) continue;
+    if (typeof out[section] !== 'object' || out[section] === null) continue;
     Object.assign(out[section] as object, ov);
   }
   return out;
