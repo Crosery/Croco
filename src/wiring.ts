@@ -79,7 +79,10 @@ export function wireRoutes(deps: Deps): void {
     return rpcOk(await runai.call(tool, p.args));
   });
 
-  router.register('session.list', () => rpcOk(sessionManager.list()));
+  router.register('session.list', (params) => {
+    const p = (params ?? {}) as { includeAll?: boolean };
+    return rpcOk(sessionManager.list({ includeAll: p.includeAll }));
+  });
   router.register('session.create', async (params) => {
     const p = (params ?? {}) as { cwd: unknown; model: unknown; resumeFromSessionId?: string };
     const cwd = requireString(p.cwd, 'cwd');

@@ -31,22 +31,37 @@ interface InstanceState {
 export class SessionManager {
   private instances = new Map<string, InstanceState>();
   private shuttingDown = false;
+  private subscribersByInstance = new Map<string, Map<string, 'stream' | 'metric' | 'both'>>();
 
-  constructor(private readonly opts: SessionManagerOpts) {}
-
-  list(): InstanceMeta[] {
+  constructor(private readonly opts: SessionManagerOpts) {
+    // Rehydrate subscribers cache from DB so broadcast is consistent across server restarts
     const rows = this.opts.db
-      .prepare('SELECT * FROM instances ORDER BY last_active_at DESC')
-      .all() as Array<{
-        id: string;
-        session_id: string;
-        cwd: string;
-        model: string;
-        pid: number | null;
-        status: 'active' | 'dead' | 'superseded';
-        created_at: number;
-        last_active_at: number;
-      }>;
+      .prepare('SELECT client_id, instance_id, kind FROM subscriptions')
+      .all() as Array<{ client_id: string; instance_id: string; kind: 'stream' | 'metric' | 'both' }>;
+    for (const r of rows) {
+      let inner = this.subscribersByInstance.get(r.instance_id);
+      if (!inner) {
+        inner = new Map();
+        this.subscribersByInstance.set(r.instance_id, inner);
+      }
+      inner.set(r.client_id, r.kind);
+    }
+  }
+
+  list(opts: { includeAll?: boolean } = {}): InstanceMeta[] {
+    const sql = opts.includeAll
+      ? 'SELECT * FROM instances ORDER BY last_active_at DESC'
+      : "SELECT * FROM instances WHERE status = 'active' ORDER BY last_active_at DESC";
+    const rows = this.opts.db.prepare(sql).all() as Array<{
+      id: string;
+      session_id: string;
+      cwd: string;
+      model: string;
+      pid: number | null;
+      status: 'active' | 'dead' | 'superseded';
+      created_at: number;
+      last_active_at: number;
+    }>;
     return rows.map((r) => ({
       id: r.id,
       sessionId: r.session_id,
@@ -121,16 +136,21 @@ export class SessionManager {
 
   subscribe(clientId: string, instanceId: string, kind: 'stream' | 'metric' | 'both'): void {
     this.opts.db
-      .prepare(
-        'INSERT OR REPLACE INTO subscriptions (client_id, instance_id, kind) VALUES (?, ?, ?)'
-      )
+      .prepare('INSERT OR REPLACE INTO subscriptions (client_id, instance_id, kind) VALUES (?, ?, ?)')
       .run(clientId, instanceId, kind);
+    let inner = this.subscribersByInstance.get(instanceId);
+    if (!inner) {
+      inner = new Map();
+      this.subscribersByInstance.set(instanceId, inner);
+    }
+    inner.set(clientId, kind);
   }
 
   unsubscribe(clientId: string, instanceId: string): void {
     this.opts.db
       .prepare('DELETE FROM subscriptions WHERE client_id = ? AND instance_id = ?')
       .run(clientId, instanceId);
+    this.subscribersByInstance.get(instanceId)?.delete(clientId);
   }
 
   async stopAll(): Promise<void> {
@@ -240,12 +260,12 @@ export class SessionManager {
     kind: 'stream' | 'metric',
     notification: object
   ): void {
-    const rows = this.opts.db
-      .prepare(
-        `SELECT client_id FROM subscriptions WHERE instance_id = ? AND (kind = ? OR kind = 'both')`
-      )
-      .all(instanceId, kind) as Array<{ client_id: string }>;
-    const ids = new Set(rows.map((r) => r.client_id));
+    const subs = this.subscribersByInstance.get(instanceId);
+    if (!subs || subs.size === 0) return;
+    const ids = new Set<string>();
+    for (const [clientId, subKind] of subs) {
+      if (subKind === kind || subKind === 'both') ids.add(clientId);
+    }
     if (ids.size === 0) return;
     this.opts.broadcast(notification, (clientId) => ids.has(clientId));
   }

@@ -57,10 +57,13 @@ describe('SessionManager', () => {
   it('list() returns all instances ordered by lastActiveAt desc', async () => {
     const m = makeManager();
     const a = await m.create({ cwd: '/tmp', model: 'm' });
-    await new Promise((r) => setTimeout(r, 5));
+    // Wait long enough for a's fake-claude init message to be processed and written to DB
+    await new Promise((r) => setTimeout(r, 50));
     const b = await m.create({ cwd: '/tmp', model: 'm' });
+    // Wait for b's init message to be processed too, then verify ordering
+    await new Promise((r) => setTimeout(r, 50));
 
-    const list = m.list();
+    const list = m.list({ includeAll: true });
     expect(list[0]!.id).toBe(b.id);
     expect(list[1]!.id).toBe(a.id);
   });
