@@ -29,6 +29,10 @@ export async function startGateway(cfg: GatewayConfig): Promise<GatewayHandle> {
     wss.once('error', reject);
   });
 
+  wss.on('error', (err) => {
+    console.error('[gateway] server error:', err);
+  });
+
   wss.on('connection', (ws) => {
     const clientId = randomUUID();
     clients.set(ws, { ws, clientId });
@@ -52,6 +56,10 @@ export async function startGateway(cfg: GatewayConfig): Promise<GatewayHandle> {
     });
 
     ws.on('close', () => clients.delete(ws));
+
+    ws.on('error', (err) => {
+      console.error(`[gateway] client ${clientId} error:`, err.message);
+    });
   });
 
   const addr = wss.address() as AddressInfo;
