@@ -352,8 +352,6 @@ input, textarea, .composer select, #conn-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  direction: rtl;
-  text-align: left;
 }
 .list li.group-header .group-count {
   font-family: var(--font-mono);

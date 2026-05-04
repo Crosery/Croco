@@ -6,14 +6,15 @@ function lastSeg(path) {
   return cleaned.split('/').pop() || cleaned || '?';
 }
 
-// Display-friendly cwd: home directory shortened to '~', everything else
-// printed in full so /tmp and /private/tmp don't collapse to the same label.
+// Compact label: keep last two segments so /tmp and /private/tmp don't
+// collapse, but long paths like /Users/crosery/work_file/AI-Crosery don't
+// take an entire sidebar row. Full path is still in hover title.
 function displayPath(path) {
   if (!path) return '?';
-  // ~ shortening for any /Users/<name>/...
-  const home = path.match(/^\/Users\/[^/]+/);
-  if (home) return '~' + path.slice(home[0].length);
-  return path;
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length === 0) return '/';
+  if (parts.length === 1) return '/' + parts[0];
+  return parts.slice(-2).join('/');
 }
 
 function relTime(ts) {
