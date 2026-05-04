@@ -144,7 +144,12 @@ export class ChatSession {
     if (m.type === 'stream_event') {
       const ev = m.event;
       // status pill follows the lifecycle of one turn
-      if (ev?.type === 'message_start') this.view.updateTurnStatus('思考中');
+      if (ev?.type === 'message_start') {
+        this.view.updateTurnStatus('思考中');
+        // ctx is locked in at message_start — update the pill immediately
+        // instead of waiting for stream.complete
+        if (ev.message?.usage) this.updateContext(ev.message.usage);
+      }
       else if (ev?.type === 'content_block_start') {
         const t = ev.content_block?.type;
         if (t === 'thinking') this.view.updateTurnStatus('思考中');

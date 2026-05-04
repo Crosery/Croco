@@ -161,7 +161,22 @@ export class MessageView {
     else if (delta?.partial_json) chunk = delta.partial_json;
     if (!chunk) return;
     blk.buffer += chunk;
-    blk.bodyEl.textContent = blk.buffer;
+    if (blk.type === 'text') {
+      // streaming markdown: re-render the whole buffer at most once per frame.
+      // marked tolerates incomplete fenced code (treats trailing ``` as
+      // unclosed and leaves it inline) so this is safe for partial input.
+      if (!blk.pendingRender) {
+        blk.pendingRender = true;
+        requestAnimationFrame(() => {
+          blk.pendingRender = false;
+          if (!blk.bodyEl.isConnected) return;
+          blk.bodyEl.innerHTML = renderMarkdown(blk.buffer);
+          enhanceCodeBlocks(blk.bodyEl);
+        });
+      }
+    } else {
+      blk.bodyEl.textContent = blk.buffer;
+    }
     this.scrollBottom();
   }
 
