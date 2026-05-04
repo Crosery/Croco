@@ -334,6 +334,12 @@ input, textarea, .composer select, #conn-text {
 .list li.group-header.state-collapsed .group-chev { transform: none; }
 .list li.group-header.state-partial .group-chev,
 .list li.group-header.state-full .group-chev { color: var(--accent); }
+/* instance-section group header: not collapsible, no hover affordance */
+.list li.group-header.inst-group {
+  cursor: default;
+  padding: var(--s-2) var(--s-3) var(--s-1);
+}
+.list li.group-header.inst-group:hover { background: transparent; }
 .list li.group-header .group-path {
   flex: 1;
   min-width: 0;
