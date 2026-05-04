@@ -336,35 +336,130 @@ input, textarea, .composer select, #conn-text {
 .list li:hover .meta { color: var(--text-3); }
 .list li .name.placeholder { color: var(--text-4); font-style: italic; }
 
-/* group header inside history list — clickable to expand/collapse */
+/* tokenicode-style group header: bold title + sub-path + count */
 .list li.group-header {
   cursor: pointer;
-  padding: var(--s-2) var(--s-3) var(--s-2);
-  margin-top: var(--s-1);
+  padding: var(--s-3) var(--s-3) var(--s-2);
+  margin-top: var(--s-3);
+  border-radius: var(--r-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.list li.group-header:first-child { margin-top: var(--s-1); }
+.list li.group-header:hover { background: var(--surface-2); }
+.list li.group-header .group-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.list li.group-header .group-chev {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  flex-shrink: 0;
+  width: 12px;
+  display: inline-block;
+}
+.list li.group-header .group-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-lg);
+  font-weight: 600;
+  color: var(--text-1);
+  letter-spacing: -0.005em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.list li.group-header .group-live {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  display: inline-block;
+  position: relative;
+  flex-shrink: 0;
+}
+.list li.group-header .group-live::after {
+  content: '';
+  position: absolute; inset: -3px;
+  border-radius: 50%;
+  background: var(--ok);
+  opacity: 0.18;
+  animation: dot-pulse 2s var(--ease) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .list li.group-header .group-live::after { animation: none; }
+}
+.list li.group-header .group-count {
+  font-family: var(--font-sans);
+  font-size: var(--t-sm);
+  color: var(--text-4);
+  font-weight: 400;
+  flex-shrink: 0;
+}
+.list li.group-header .group-sub {
+  font-family: var(--font-mono);
+  font-size: var(--t-xs);
+  color: var(--text-4);
+  padding-left: 22px;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* time bucket label inside one group */
+.list li.time-bucket {
+  cursor: default;
+  padding: var(--s-3) var(--s-3) var(--s-1);
+  font-size: var(--t-xs);
+  color: var(--text-4);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.list li.time-bucket:hover { background: transparent; }
+
+/* conversation item — full pill on active */
+.list li.conv-item {
+  cursor: pointer;
+  padding: 10px 14px;
+  margin: 1px var(--s-1);
+  border-radius: 999px;
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  border-radius: var(--r-sm);
+  font-size: var(--t-md);
+  color: var(--text-1);
+  line-height: 1.3;
+  transition: background 140ms var(--ease);
 }
-.list li.group-header:first-child { margin-top: 0; }
-.list li.group-header:hover { background: var(--surface-2); }
-.list li.group-header .group-chev {
-  width: 10px;
-  color: var(--text-4);
+.list li.conv-item:hover { background: var(--surface-2); }
+.list li.conv-item.active {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+.list li.conv-item .name {
+  flex: 1; min-width: 0;
+  font-size: var(--t-md);
+  font-weight: 450;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list li.conv-item .name.placeholder { color: var(--text-4); font-style: italic; }
+.list li.conv-item .meta {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--t-xs);
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-  text-align: center;
 }
-.list li.group-header.state-collapsed .group-chev { transform: none; }
-.list li.group-header.state-partial .group-chev,
-.list li.group-header.state-full .group-chev { color: var(--accent); }
-/* instance-section group header: not collapsible, no hover affordance */
-.list li.group-header.inst-group {
-  cursor: default;
-  padding: var(--s-2) var(--s-3) var(--s-1);
-}
-.list li.group-header.inst-group:hover { background: transparent; }
+.list li.conv-item:hover .meta { color: var(--text-3); }
 .list li.group-header .group-path {
   flex: 1;
   min-width: 0;

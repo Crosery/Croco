@@ -8,27 +8,37 @@ function lastSeg(path) {
 
 function displayPath(path) {
   if (!path) return '?';
-  const parts = path.split('/').filter(Boolean);
-  if (parts.length === 0) return '/';
-  if (parts.length === 1) return '/' + parts[0];
-  return parts.slice(-2).join('/');
+  const home = path.match(/^\/Users\/[^/]+/);
+  if (home) return '~' + path.slice(home[0].length);
+  return path;
 }
 
-function relTime(ts) {
+// "今天"=hh:mm  "昨天"=昨天  其他=YYYY/M/D
+function shortTime(ts) {
   if (!ts) return '';
-  const diff = Date.now() - ts;
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return '刚刚';
-  if (m < 60) return m + 'm';
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + 'h';
-  return Math.floor(h / 24) + 'd';
+  const d = new Date(ts);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (ts >= today.getTime()) {
+    return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
+  }
+  return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
 }
 
-// Sidebar: a single conversation list grouped by cwd. each entry represents
-// either a saved session on disk or a live ephemeral instance with no jsonl
-// yet. on click the parent decides whether to attach an existing live
-// instance or spawn a new one resuming from the saved sessionId.
+// returns time-bucket label for grouping inside one cwd group
+function timeBucket(ts) {
+  if (!ts) return '更早';
+  const now = Date.now();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+  if (ts >= today.getTime()) return '今天';
+  if (ts >= yesterday.getTime()) return '昨天';
+  if (now - ts < 7 * 24 * 60 * 60 * 1000) return '7 天内';
+  return '更早';
+}
+
+const BUCKET_ORDER = ['今天', '昨天', '7 天内', '更早'];
+
 export class Sidebar {
   constructor({ client, listEl, onSelectConversation }) {
     this.client = client;
@@ -47,13 +57,6 @@ export class Sidebar {
     this.renderHistory();
   }
 
-  previewFor(sessionId) {
-    if (!this.cachedSessions || !sessionId) return null;
-    const hit = this.cachedSessions.find((s) => s.sessionId === sessionId);
-    return hit?.firstUserPreview || null;
-  }
-
-  // refresh both data sources, then render. force=true bypasses cache.
   async refreshAll(force = false) {
     const [sessions, instances] = await Promise.all([
       force || !this.cachedSessions
@@ -65,9 +68,6 @@ export class Sidebar {
     this.cachedInstances = instances || [];
     this.renderHistory();
   }
-
-  // back-compat for outside callers — both refresh paths now go through
-  // the unified loader since the two lists share state
   async refreshInstances() { await this.refreshAll(false); }
   async refreshHistory(force = false) { await this.refreshAll(force); }
 
@@ -75,16 +75,9 @@ export class Sidebar {
     const sessions = this.cachedSessions || [];
     const instances = this.cachedInstances || [];
 
-    // index live instances by sessionId so we can mark sessions as active
-    // and detect "fresh" instances whose sessionId hasn't yet appeared on
-    // disk
     const liveBySession = new Map();
-    for (const inst of instances) {
-      if (inst.sessionId) liveBySession.set(inst.sessionId, inst);
-    }
+    for (const inst of instances) if (inst.sessionId) liveBySession.set(inst.sessionId, inst);
 
-    // build conversation entries: every saved session + every live
-    // instance whose sessionId isn't already on disk (synthetic "新对话")
     const entries = [];
     const seenSession = new Set();
     for (const s of sessions) {
@@ -103,17 +96,13 @@ export class Sidebar {
     for (const inst of instances) {
       if (inst.sessionId && seenSession.has(inst.sessionId)) continue;
       entries.push({
-        kind: 'fresh',
-        cwd: inst.cwd,
-        sessionId: inst.sessionId,
-        instanceId: inst.id,
-        instance: inst,
+        kind: 'fresh', cwd: inst.cwd, sessionId: inst.sessionId,
+        instanceId: inst.id, instance: inst,
         firstUserPreview: null,
         mtime: inst.lastActiveAt || inst.createdAt || 0,
       });
     }
 
-    // group by cwd, sort within (newest first), sort groups by their newest
     const groups = new Map();
     for (const e of entries) {
       const key = e.cwd || '?';
@@ -135,41 +124,46 @@ export class Sidebar {
       this.listEl.appendChild(li);
       return;
     }
-
     const frag = document.createDocumentFragment();
     for (const g of sortedGroups) this.renderGroup(g, frag);
     this.listEl.appendChild(frag);
   }
 
   renderGroup({ cwd, items }, parent) {
-    const liveCount = items.filter((it) => it.kind !== 'saved').length;
+    const liveCount = items.filter((e) => e.kind !== 'saved').length;
     const state = this.groupState.get(cwd) || (liveCount > 0 ? 'partial' : 'collapsed');
 
     const header = document.createElement('li');
     header.className = 'group-header state-' + state;
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'group-title-row';
     const chev = document.createElement('span');
     chev.className = 'group-chev';
     chev.textContent = state === 'collapsed' ? '›' : '▾';
-    const path = document.createElement('span');
-    path.className = 'group-path';
-    path.textContent = displayPath(cwd);
-    path.title = cwd;
+    const title = document.createElement('span');
+    title.className = 'group-title';
+    title.textContent = lastSeg(cwd);
+    if (liveCount > 0) {
+      const live = document.createElement('span');
+      live.className = 'group-live';
+      live.title = liveCount + ' 个实例运行中';
+      title.appendChild(live);
+    }
     const count = document.createElement('span');
     count.className = 'group-count';
-    count.textContent = String(items.length);
-    if (liveCount > 0) {
-      const liveDot = document.createElement('span');
-      liveDot.className = 'group-live-dot';
-      liveDot.title = liveCount + ' 个实例运行中';
-      header.appendChild(chev);
-      header.appendChild(path);
-      header.appendChild(liveDot);
-      header.appendChild(count);
-    } else {
-      header.appendChild(chev);
-      header.appendChild(path);
-      header.appendChild(count);
-    }
+    count.textContent = items.length + ' 个任务';
+    titleRow.appendChild(chev);
+    titleRow.appendChild(title);
+    titleRow.appendChild(count);
+    header.appendChild(titleRow);
+
+    const sub = document.createElement('div');
+    sub.className = 'group-sub';
+    sub.textContent = displayPath(cwd);
+    sub.title = cwd;
+    header.appendChild(sub);
+
     header.addEventListener('click', () => {
       const cur = this.groupState.get(cwd) || (liveCount > 0 ? 'partial' : 'collapsed');
       this.groupState.set(cwd, cur === 'collapsed' ? 'partial' : 'collapsed');
@@ -180,7 +174,23 @@ export class Sidebar {
     if (state === 'collapsed') return;
 
     const visible = state === 'full' ? items : items.slice(0, PARTIAL_LIMIT);
-    for (const e of visible) this.appendEntry(e, parent);
+
+    // bucket visible items by time
+    const buckets = new Map();
+    for (const e of visible) {
+      const b = timeBucket(e.mtime);
+      if (!buckets.has(b)) buckets.set(b, []);
+      buckets.get(b).push(e);
+    }
+    for (const label of BUCKET_ORDER) {
+      const arr = buckets.get(label);
+      if (!arr || arr.length === 0) continue;
+      const bucketLabel = document.createElement('li');
+      bucketLabel.className = 'time-bucket';
+      bucketLabel.textContent = label;
+      parent.appendChild(bucketLabel);
+      for (const e of arr) this.appendEntry(e, parent);
+    }
 
     if (state === 'partial' && items.length > PARTIAL_LIMIT) {
       const more = document.createElement('li');
@@ -207,24 +217,13 @@ export class Sidebar {
 
   appendEntry(entry, parent) {
     const li = document.createElement('li');
+    li.className = 'conv-item';
     li.dataset.sessionId = entry.sessionId || '';
     if (entry.instanceId) li.dataset.instanceId = entry.instanceId;
     const isActive =
       (this.activeInstanceId && this.activeInstanceId === entry.instanceId) ||
       (this.activeSessionId && this.activeSessionId === entry.sessionId);
     if (isActive) li.classList.add('active');
-
-    if (entry.kind !== 'saved') {
-      // live instance — green dot
-      const dot = document.createElement('span');
-      dot.className = 'badge';
-      li.appendChild(dot);
-    } else {
-      // saved session — neutral spacer to keep grid alignment
-      const spacer = document.createElement('span');
-      spacer.className = 'badge ghost';
-      li.appendChild(spacer);
-    }
 
     const name = document.createElement('span');
     name.className = 'name';
@@ -241,7 +240,7 @@ export class Sidebar {
 
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = relTime(entry.mtime);
+    meta.textContent = shortTime(entry.mtime);
 
     li.appendChild(name);
     li.appendChild(meta);
