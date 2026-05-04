@@ -148,6 +148,15 @@ dom.input.addEventListener('keydown', (e) => {
   }
 });
 
+// global cmd+j / ctrl+j → trigger new session button (matches the hint shown
+// next to "新会话")
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
+    e.preventDefault();
+    if (!dom.btnNew.disabled) dom.btnNew.click();
+  }
+});
+
 function submit() {
   const text = dom.input.value.trim();
   if (!text) return;
