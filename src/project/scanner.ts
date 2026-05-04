@@ -1,30 +1,50 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ProjectMeta, SessionMeta, TranscriptEntry } from './types.js';
+import type {
+  ProjectMeta,
+  SessionMeta,
+  SessionPreview,
+  TranscriptEntry,
+  ChatMessage,
+} from './types.js';
+import { decodeProjectDir } from './decode.js';
+import { readSessionMetadata } from './jsonl-reader.js';
+import { parseTranscript } from './transcript-parser.js';
+
+interface SessionFile {
+  path: string;
+  mtime: number;
+  size: number;
+  sessionId: string;
+}
 
 export class ProjectScanner {
   constructor(private readonly root: string) {}
 
   async list(): Promise<ProjectMeta[]> {
-    let entries;
-    try {
-      entries = await readdir(this.root, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-    const dirs = entries.filter((e) => e.isDirectory());
+    const dirs = await this.listProjectDirs();
     const out: ProjectMeta[] = [];
     for (const dir of dirs) {
-      const projectDir = join(this.root, dir.name);
+      const projectDir = join(this.root, dir);
       const sessions = await this.listSessionFiles(projectDir);
       let lastActiveAt = 0;
+      let cwdFromJsonl: string | null = null;
       for (const s of sessions) {
         if (s.mtime > lastActiveAt) lastActiveAt = s.mtime;
+        if (cwdFromJsonl === null) {
+          try {
+            const meta = await readSessionMetadata(s.path);
+            if (meta.cwd) cwdFromJsonl = meta.cwd;
+          } catch {
+            // skip unreadable file
+          }
+        }
       }
+      const { cwd, cwdIsLossy } = resolveCwd(dir, cwdFromJsonl);
       out.push({
-        projectId: dir.name,
-        cwd: decodeProjectId(dir.name),
-        cwdIsLossy: true,
+        projectId: dir,
+        cwd,
+        cwdIsLossy,
         sessionCount: sessions.length,
         lastActiveAt,
       });
@@ -40,13 +60,62 @@ export class ProjectScanner {
     const files = await this.listSessionFiles(projectDir);
     const metas: SessionMeta[] = [];
     for (const f of files) {
-      const meta = await this.readSessionMeta(projectId, f.sessionId, f.path, f.mtime, f.size);
-      metas.push(meta);
+      try {
+        const meta = await readSessionMetadata(f.path);
+        metas.push({
+          sessionId: f.sessionId,
+          projectId,
+          fileSize: f.size,
+          mtime: f.mtime,
+          firstMessageAt: meta.firstMessageAt,
+          lastMessageAt: meta.lastMessageAt,
+          messageCount: meta.messageCount,
+        });
+      } catch {
+        // skip unreadable
+      }
     }
     metas.sort((a, b) => b.mtime - a.mtime);
     const offset = opts.offset ?? 0;
     const limit = opts.limit ?? metas.length;
     return metas.slice(offset, offset + limit);
+  }
+
+  /** Flat list across all projects, with first-user preview attached. */
+  async listAllSessions(opts: { limit?: number; offset?: number } = {}): Promise<SessionPreview[]> {
+    const dirs = await this.listProjectDirs();
+    const out: SessionPreview[] = [];
+    for (const dir of dirs) {
+      const projectDir = join(this.root, dir);
+      const files = await this.listSessionFiles(projectDir);
+      let cachedCwd: string | null = null;
+      for (const f of files) {
+        let meta;
+        try {
+          meta = await readSessionMetadata(f.path);
+        } catch {
+          continue;
+        }
+        if (meta.cwd) cachedCwd = meta.cwd;
+        const { cwd, cwdIsLossy } = resolveCwd(dir, meta.cwd ?? cachedCwd);
+        out.push({
+          sessionId: f.sessionId,
+          projectId: dir,
+          cwd,
+          cwdIsLossy,
+          fileSize: f.size,
+          mtime: f.mtime,
+          firstMessageAt: meta.firstMessageAt,
+          lastMessageAt: meta.lastMessageAt,
+          messageCount: meta.messageCount,
+          firstUserPreview: meta.firstUserPreview,
+        });
+      }
+    }
+    out.sort((a, b) => b.mtime - a.mtime);
+    const offset = opts.offset ?? 0;
+    const limit = opts.limit ?? out.length;
+    return out.slice(offset, offset + limit);
   }
 
   async transcript(
@@ -72,16 +141,41 @@ export class ProjectScanner {
     return out;
   }
 
-  private async listSessionFiles(
-    projectDir: string
-  ): Promise<{ path: string; mtime: number; size: number; sessionId: string }[]> {
+  /** Structured chat-message view of a session (parsed via transcript-parser). */
+  async transcriptStructured(sessionId: string): Promise<ChatMessage[]> {
+    const filePath = await this.findSessionFile(sessionId);
+    if (!filePath) throw new Error(`session not found: ${sessionId}`);
+    const content = await readFile(filePath, 'utf-8');
+    const lines = content.split('\n').filter((l) => l.length > 0);
+    const raws: unknown[] = [];
+    for (const line of lines) {
+      try {
+        raws.push(JSON.parse(line));
+      } catch {
+        // skip
+      }
+    }
+    return parseTranscript(raws);
+  }
+
+  private async listProjectDirs(): Promise<string[]> {
+    let entries;
+    try {
+      entries = await readdir(this.root, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  }
+
+  private async listSessionFiles(projectDir: string): Promise<SessionFile[]> {
     let entries;
     try {
       entries = await readdir(projectDir, { withFileTypes: true });
     } catch {
       return [];
     }
-    const out: { path: string; mtime: number; size: number; sessionId: string }[] = [];
+    const out: SessionFile[] = [];
     for (const e of entries) {
       if (!e.isFile() || !e.name.endsWith('.jsonl')) continue;
       const filePath = join(projectDir, e.name);
@@ -94,35 +188,6 @@ export class ProjectScanner {
       });
     }
     return out;
-  }
-
-  private async readSessionMeta(
-    projectId: string,
-    sessionId: string,
-    filePath: string,
-    mtime: number,
-    size: number
-  ): Promise<SessionMeta> {
-    const content = await readFile(filePath, 'utf-8');
-    const lines = content.split('\n').filter((l) => l.length > 0);
-    let firstMessageAt: number | null = null;
-    let lastMessageAt: number | null = null;
-    let messageCount = 0;
-    for (const line of lines) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      messageCount++;
-      const ts = extractTimestamp(parsed);
-      if (ts !== null) {
-        if (firstMessageAt === null) firstMessageAt = ts;
-        lastMessageAt = ts;
-      }
-    }
-    return { sessionId, projectId, fileSize: size, mtime, firstMessageAt, lastMessageAt, messageCount };
   }
 
   private async findSessionFile(sessionId: string): Promise<string | null> {
@@ -146,27 +211,13 @@ export class ProjectScanner {
   }
 }
 
-/**
- * Decode a project directory name back to a cwd path.
- *
- * KNOWN LIMITATION (severe — empirically observed via real CC project dirs):
- *   CC's encoding replaces multiple chars with '-', not just '/'. Confirmed cases:
- *   - '/' → '-'
- *   - '_' → '-'   (e.g. '/Users/foo/work_file' encodes to '-Users-foo-work-file')
- *   Likely also '.' and other non-alphanum, but not exhaustively verified.
- *
- *   Decoding is one-way lossy: '-Users-foo-work-file-AI-Crosery' decodes to
- *   '/Users/foo/work/file/AI/Crosery' — which is NOT the original cwd
- *   '/Users/foo/work_file/AI-Crosery'. There's no reliable inverse without an
- *   out-of-band index of original cwds.
- *
- *   Callers MUST treat decoded `cwd` as display-only. The `cwdIsLossy: true`
- *   flag on ProjectMeta makes this explicit. For canonical cwd, store the
- *   user-supplied path at session.create time (v2 — instances table already
- *   has cwd column, accurate for cc-server-created instances).
- */
-function decodeProjectId(id: string): string {
-  return id.replace(/-/g, '/');
+function resolveCwd(
+  projectDir: string,
+  fromJsonl: string | null
+): { cwd: string; cwdIsLossy: boolean } {
+  if (fromJsonl) return { cwd: fromJsonl, cwdIsLossy: false };
+  const decoded = decodeProjectDir(projectDir);
+  return { cwd: decoded.cwd, cwdIsLossy: decoded.lossy };
 }
 
 function extractTimestamp(parsed: unknown): number | null {

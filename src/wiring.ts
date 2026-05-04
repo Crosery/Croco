@@ -41,10 +41,19 @@ export function wireRoutes(deps: Deps): void {
     const projectId = requireString(p.projectId, 'projectId');
     return rpcOk(await scanner.history(projectId, { limit: p.limit, offset: p.offset }));
   });
+  router.register('project.sessions_all', async (params) => {
+    const p = (params ?? {}) as { limit?: number; offset?: number };
+    return rpcOk(await scanner.listAllSessions({ limit: p.limit, offset: p.offset }));
+  });
   router.register('project.transcript', async (params) => {
     const p = (params ?? {}) as { sessionId: unknown; since?: number };
     const sessionId = requireString(p.sessionId, 'sessionId');
     return rpcOk(await scanner.transcript(sessionId, { since: p.since }));
+  });
+  router.register('project.transcript_structured', async (params) => {
+    const p = (params ?? {}) as { sessionId: unknown };
+    const sessionId = requireString(p.sessionId, 'sessionId');
+    return rpcOk(await scanner.transcriptStructured(sessionId));
   });
 
   router.register('lock.acquire', (params, ctx) => {
