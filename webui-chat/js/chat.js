@@ -43,16 +43,37 @@ export class ChatSession {
 
   async attach(instance) {
     await this.detach();
+    // refresh from session.list to pick up cli-assigned sessionId — the
+    // initial InstanceMeta from session.create has a placeholder until the
+    // child process emits the system:init event.
+    try {
+      const list = await this.client.call('session.list', { includeAll: true });
+      const fresh = list.find((i) => i.id === instance.id);
+      if (fresh) instance = fresh;
+    } catch { /* fall back to caller-provided instance */ }
+
     this.instance = instance;
     this.systemInfo = null; // reset, new instance has fresh init
     this.headTitle.textContent = instance.cwd.split('/').pop() || instance.cwd;
     this.headMeta.textContent = `${instance.model} · ${instance.id.slice(0, 8)}`;
     if (this.headCtx) this.headCtx.textContent = '';
+
+    // pull whatever's been written to disk for this session so the user
+    // sees the existing conversation instead of a blank pane. fresh
+    // instances will have an empty (or missing) jsonl — fall back silently.
     this.view.clear();
-    this.view.showEmpty('已连接，开始对话');
+    let hadHistory = false;
+    try {
+      const messages = await this.client.call('project.transcript_structured', { sessionId: instance.sessionId });
+      if (messages && messages.length > 0) {
+        this.view.renderTranscript(messages);
+        hadHistory = true;
+      }
+    } catch { /* missing jsonl: brand-new session, no history yet */ }
+    if (!hadHistory) this.view.showEmpty('已连接，开始对话');
 
     try {
-      const lock = await this.client.call('lock.acquire', { instanceId: instance.id });
+      await this.client.call('lock.acquire', { instanceId: instance.id });
       this.startHeartbeat();
     } catch (e) {
       this.view.appendError('lock acquire failed: ' + (e.message || JSON.stringify(e)));

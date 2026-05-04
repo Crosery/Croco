@@ -195,11 +195,14 @@ export class SessionManager {
 
     if (msg.type === 'system' && msg['subtype'] === 'init') {
       const sid = msg['session_id'];
-      if (typeof sid === 'string') {
+      if (typeof sid === 'string' && sid !== state.sessionId) {
         state.sessionId = sid;
         this.opts.db
           .prepare('UPDATE instances SET session_id = ?, last_active_at = ? WHERE id = ?')
           .run(sid, state.lastActiveAt, state.id);
+        // notify clients so sidebar can pick up the cli-assigned session id
+        // (needed for transcript_structured to find the right jsonl)
+        this.broadcastLifecycle(state.id, 'active', { reason: 'session-id-updated', sessionId: sid });
       }
     }
 
