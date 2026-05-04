@@ -54,6 +54,11 @@ export class ChatSession {
 
     this.instance = instance;
     this.systemInfo = null; // reset, new instance has fresh init
+    // reset turn-level state so the previous chat's busy/pill don't leak
+    // into this attach (was: switching mid-stream left busy=true and the
+    // composer looked enabled but sendMessage silently dropped clicks)
+    this.busy = false;
+    this.lockLost = false;
     this.headTitle.textContent = instance.cwd.split('/').pop() || instance.cwd;
     this.headMeta.textContent = `${instance.model} · ${instance.id.slice(0, 8)}`;
     if (this.headCtx) this.headCtx.textContent = '';
@@ -86,6 +91,9 @@ export class ChatSession {
   async detach() {
     if (!this.instance) return;
     this.stopHeartbeat();
+    // tear down any in-flight turn state so the next attach starts clean
+    this.view.endTurnStatus(null);
+    this.busy = false;
     try { await this.client.call('session.unsubscribe', { instanceId: this.instance.id }); } catch {}
     try { await this.client.call('lock.release', { instanceId: this.instance.id }); } catch {}
     this.instance = null;
