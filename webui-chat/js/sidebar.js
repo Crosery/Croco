@@ -6,6 +6,16 @@ function lastSeg(path) {
   return cleaned.split('/').pop() || cleaned || '?';
 }
 
+// Display-friendly cwd: home directory shortened to '~', everything else
+// printed in full so /tmp and /private/tmp don't collapse to the same label.
+function displayPath(path) {
+  if (!path) return '?';
+  // ~ shortening for any /Users/<name>/...
+  const home = path.match(/^\/Users\/[^/]+/);
+  if (home) return '~' + path.slice(home[0].length);
+  return path;
+}
+
 function relTime(ts) {
   if (!ts) return '';
   const diff = Date.now() - ts;
@@ -81,7 +91,7 @@ export class Sidebar {
       header.className = 'group-header inst-group';
       const path = document.createElement('span');
       path.className = 'group-path';
-      path.textContent = lastSeg(g.cwd);
+      path.textContent = displayPath(g.cwd);
       path.title = g.cwd;
       const count = document.createElement('span');
       count.className = 'group-count';
@@ -101,7 +111,13 @@ export class Sidebar {
         // pull preview from history cache by sessionId; brand-new instances
         // (no jsonl yet) fall back to a short instance id label
         const preview = this.previewFor(inst.sessionId);
-        name.textContent = preview || ('· ' + inst.id.slice(0, 6));
+        if (preview) {
+          name.textContent = preview;
+          name.classList.remove('placeholder');
+        } else {
+          name.textContent = '新对话';
+          name.classList.add('placeholder');
+        }
         name.title = `${inst.cwd}\n${inst.id}\nsession ${inst.sessionId}\nmodel ${inst.model}`;
         const meta = document.createElement('span');
         meta.className = 'meta';
@@ -169,7 +185,7 @@ export class Sidebar {
     chev.textContent = state === 'collapsed' ? '›' : '▾';
     const path = document.createElement('span');
     path.className = 'group-path';
-    path.textContent = lastSeg(cwd);
+    path.textContent = displayPath(cwd);
     path.title = cwd;
     const count = document.createElement('span');
     count.className = 'group-count';

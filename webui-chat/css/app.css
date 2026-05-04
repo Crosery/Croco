@@ -310,6 +310,7 @@ input, textarea, .composer select, #conn-text {
   flex-shrink: 0;
 }
 .list li:hover .meta { color: var(--text-3); }
+.list li .name.placeholder { color: var(--text-4); font-style: italic; }
 
 /* group header inside history list — clickable to expand/collapse */
 .list li.group-header {
@@ -346,12 +347,13 @@ input, textarea, .composer select, #conn-text {
   font-family: var(--font-mono);
   font-size: var(--t-xs);
   color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 600;
+  letter-spacing: 0;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  direction: rtl;
+  text-align: left;
 }
 .list li.group-header .group-count {
   font-family: var(--font-mono);
