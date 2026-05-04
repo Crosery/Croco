@@ -199,12 +199,16 @@ export class MessageView {
   }
 
   // Render historical ChatMessage[] from project.transcript_structured (read-only)
+  // Suppress per-msg fade-in animation while loading existing history — otherwise
+  // a long transcript visibly waterfalls in. animation re-enables for new
+  // streaming msgs after the next animation frame.
   renderTranscript(messages) {
     this.clear();
     if (!messages || messages.length === 0) {
       this.showEmpty('此会话无消息');
       return;
     }
+    this.root.classList.add('static-load');
     for (const m of messages) {
       if (m.role === 'user' && m.type === 'text') {
         this.appendUser(m.content);
@@ -219,7 +223,11 @@ export class MessageView {
         });
       }
     }
-    this.scrollBottom();
+    // jump to bottom without smooth scroll, then re-enable animations
+    requestAnimationFrame(() => {
+      this.root.scrollTop = this.root.scrollHeight;
+      requestAnimationFrame(() => this.root.classList.remove('static-load'));
+    });
   }
 
   appendTurnResult(resultMsg) {

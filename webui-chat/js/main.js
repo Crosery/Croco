@@ -44,7 +44,7 @@ const view = new MessageView(dom.messages);
 const chat = new ChatSession({
   client,
   view,
-  composer: { input: dom.input, send: dom.send },
+  composer: { input: dom.input, send: dom.send, modelSelect: dom.modelSelect },
   headTitle: dom.chatTitle,
   headMeta: dom.chatMeta,
   headCtx: dom.chatCtx,

@@ -525,6 +525,10 @@ input, textarea, .composer select, #conn-text {
   animation: msg-in 240ms var(--ease) both;
 }
 .messages > *:nth-child(n+15) { animation: none; }
+/* bulk transcript load: suppress per-msg fade so long histories don't visibly
+ * waterfall on attach */
+.messages.static-load > * { animation: none !important; }
+.messages.static-load { scroll-behavior: auto; }
 @keyframes msg-in {
   from { opacity: 0; transform: translateY(3px); }
   to   { opacity: 1; transform: none; }

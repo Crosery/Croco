@@ -62,6 +62,14 @@ export class ChatSession {
     this.headTitle.textContent = instance.cwd.split('/').pop() || instance.cwd;
     this.headMeta.textContent = `${instance.model} · ${instance.id.slice(0, 8)}`;
     if (this.headCtx) this.headCtx.textContent = '';
+    // sync the global model dropdown so it reflects what *this* instance is
+    // running. silently no-op if the model isn't in the option list (legacy
+    // / custom values from cli)
+    if (this.composer.modelSelect) {
+      const sel = this.composer.modelSelect;
+      const has = [...sel.options].some((o) => o.value === instance.model);
+      if (has) sel.value = instance.model;
+    }
 
     // pull whatever's been written to disk for this session so the user
     // sees the existing conversation instead of a blank pane. fresh
