@@ -47,6 +47,49 @@ export class MessageView {
     this.scrollBottom();
   }
 
+  // Turn-level status pill. Lifecycle:
+  //   beginTurnStatus('等待响应')   -> shown right after user msg
+  //   updateTurnStatus('思考中')    -> swap label as stream_event progresses
+  //   endTurnStatus(resultMsg)      -> swap pill for the final meta line
+  //                                    (or just remove if resultMsg is null)
+  beginTurnStatus(label) {
+    this.endTurnStatus(null); // clean any orphan
+    this.removeEmptyHint();
+    const pill = document.createElement('div');
+    pill.className = 'msg status-pill';
+    const dots = document.createElement('span');
+    dots.className = 'status-dots';
+    const txt = document.createElement('span');
+    txt.className = 'status-text';
+    txt.textContent = label;
+    const elapsed = document.createElement('span');
+    elapsed.className = 'status-elapsed';
+    pill.appendChild(dots);
+    pill.appendChild(txt);
+    pill.appendChild(elapsed);
+    this.root.appendChild(pill);
+    this.statusPill = pill;
+    this.statusStartedAt = Date.now();
+    this.statusTimer = setInterval(() => {
+      if (!this.statusPill) return;
+      const s = ((Date.now() - this.statusStartedAt) / 1000).toFixed(1);
+      elapsed.textContent = s + 's';
+    }, 200);
+    this.scrollBottom();
+  }
+
+  updateTurnStatus(label) {
+    if (!this.statusPill) return;
+    const txt = this.statusPill.querySelector('.status-text');
+    if (txt) txt.textContent = label;
+  }
+
+  endTurnStatus(resultMsg) {
+    if (this.statusTimer) { clearInterval(this.statusTimer); this.statusTimer = null; }
+    if (this.statusPill) { this.statusPill.remove(); this.statusPill = null; }
+    if (resultMsg) this.appendTurnResult(resultMsg);
+  }
+
   // Token-level streaming: handle one stream_event from --include-partial-messages.
   // Event shapes (verified):
   //   message_start        : {type:'message_start', message:{...}}

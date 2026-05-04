@@ -14,6 +14,7 @@ export class ChatSession {
     this.instance = null;
     this.hbTimer = null;
     this.busy = false;
+    this.lockLost = false; // dedup the heartbeat-failed error
 
     client.onNotification((method, params) => {
       if (!this.instance || params?.instanceId !== this.instance.id) return;
@@ -56,9 +57,11 @@ export class ChatSession {
     this.busy = true;
     this.disableComposer();
     this.view.appendUser(text);
+    this.view.beginTurnStatus('等待响应');
     try {
       await this.client.call('session.send', { instanceId: this.instance.id, content: text });
     } catch (e) {
+      this.view.endTurnStatus(null);
       this.view.appendError('send failed: ' + (e.message || JSON.stringify(e)));
       this.busy = false;
       this.enableComposer();
@@ -68,21 +71,27 @@ export class ChatSession {
   onDelta(params) {
     const m = params.message;
     if (!m) return;
-    // user echo: client already rendered it locally on send
     if (m.type === 'user') return;
-    // stream_event = token-level partial (--include-partial-messages)
     if (m.type === 'stream_event') {
-      this.view.handleStreamEvent(m.event);
+      const ev = m.event;
+      // status pill follows the lifecycle of one turn
+      if (ev?.type === 'message_start') this.view.updateTurnStatus('思考中');
+      else if (ev?.type === 'content_block_start') {
+        const t = ev.content_block?.type;
+        if (t === 'thinking') this.view.updateTurnStatus('思考中');
+        else if (t === 'text') this.view.updateTurnStatus('回答中');
+        else if (t === 'tool_use') this.view.updateTurnStatus('调用工具 ' + (ev.content_block.name || '?'));
+      }
+      this.view.handleStreamEvent(ev);
       return;
     }
-    // full assistant message arrives at content_block_stop boundary;
-    // partial path already rendered every char, so skip to avoid dupes.
     if (m.type === 'assistant') return;
   }
 
   onComplete(params) {
     const m = params.message;
-    if (m && m.type === 'result') this.view.appendTurnResult(m);
+    // replace the spinning pill with the final meta line atomically
+    this.view.endTurnStatus(m && m.type === 'result' ? m : null);
     this.busy = false;
     this.enableComposer();
   }
@@ -96,12 +105,27 @@ export class ChatSession {
 
   startHeartbeat() {
     this.stopHeartbeat();
+    this.lockLost = false;
     this.hbTimer = setInterval(async () => {
       if (!this.instance) return;
       try {
         await this.client.call('lock.heartbeat', { instanceId: this.instance.id });
+        if (this.lockLost) {
+          this.lockLost = false;
+          this.view.appendNotice('lock 已恢复');
+        }
       } catch (e) {
-        this.view.appendError('lock heartbeat 失败，可能被抢占');
+        // server probably restarted (bootstrap clears the locks table on
+        // start). try a silent reacquire before scaring the user.
+        try {
+          await this.client.call('lock.acquire', { instanceId: this.instance.id });
+          // success — keep going silently
+        } catch (e2) {
+          if (!this.lockLost) {
+            this.lockLost = true;
+            this.view.appendError('lock 已失效，可能被其他客户端抢占或服务端重启');
+          }
+        }
       }
     }, HEARTBEAT_MS);
   }

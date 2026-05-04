@@ -311,19 +311,29 @@ input, textarea, .composer select, #conn-text {
 }
 .list li:hover .meta { color: var(--text-3); }
 
-/* group header inside history list */
+/* group header inside history list — clickable to expand/collapse */
 .list li.group-header {
-  cursor: default;
-  padding: var(--s-3) var(--s-3) var(--s-1);
-  margin-top: var(--s-2);
+  cursor: pointer;
+  padding: var(--s-2) var(--s-3) var(--s-2);
+  margin-top: var(--s-1);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--s-2);
-  background: transparent !important;
-  border-radius: 0;
+  border-radius: var(--r-sm);
 }
 .list li.group-header:first-child { margin-top: 0; }
-.list li.group-header:hover { background: transparent; }
+.list li.group-header:hover { background: var(--surface-2); }
+.list li.group-header .group-chev {
+  width: 10px;
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  flex-shrink: 0;
+  text-align: center;
+}
+.list li.group-header.state-collapsed .group-chev { transform: none; }
+.list li.group-header.state-partial .group-chev,
+.list li.group-header.state-full .group-chev { color: var(--accent); }
 .list li.group-header .group-path {
   flex: 1;
   min-width: 0;
@@ -600,6 +610,58 @@ input, textarea, .composer select, #conn-text {
   content: '';
   width: 12px; height: 1px;
   background: var(--border-2);
+}
+
+/* turn-status pill — sits below user msg while we wait for / receive stream */
+.msg.status-pill {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: var(--t-sm);
+  color: var(--text-3);
+  letter-spacing: 0.02em;
+  width: fit-content;
+}
+.msg.status-pill .status-dots {
+  width: 14px;
+  height: 6px;
+  position: relative;
+  display: inline-block;
+}
+.msg.status-pill .status-dots::before,
+.msg.status-pill .status-dots::after,
+.msg.status-pill .status-dots {
+  /* three dots via background gradient — single element trick */
+}
+.msg.status-pill .status-dots {
+  background:
+    radial-gradient(circle at 2px 50%, var(--accent) 1.5px, transparent 2px),
+    radial-gradient(circle at 7px 50%, var(--accent) 1.5px, transparent 2px),
+    radial-gradient(circle at 12px 50%, var(--accent) 1.5px, transparent 2px);
+  background-size: 14px 6px;
+  animation: dot-bounce 1.2s var(--ease) infinite;
+}
+@keyframes dot-bounce {
+  0%, 100% { opacity: 0.35; }
+  50%      { opacity: 1; }
+}
+.msg.status-pill .status-text {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.msg.status-pill .status-elapsed {
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+  margin-left: var(--s-1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg.status-pill .status-dots { animation: none; opacity: 1; }
 }
 
 /* streaming caret */

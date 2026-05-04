@@ -1,4 +1,4 @@
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const PARTIAL_LIMIT = 5; // sessions shown when a group is in 'partial' state
 
 function lastSeg(path) {
   if (!path) return '?';
@@ -26,8 +26,9 @@ export class Sidebar {
     this.onSelectInstance = onSelectInstance;
     this.onSelectHistory = onSelectHistory;
     this.activeId = null;
-    // group key (cwd) -> bool: whether the user clicked "show more"
-    this.groupExpanded = new Map();
+    // group cwd -> 'collapsed' | 'partial' | 'full'. default = collapsed
+    // (only header shown). partial = 5 latest. full = all items.
+    this.groupState = new Map();
   }
 
   setActive(id) {
@@ -95,20 +96,24 @@ export class Sidebar {
       })
       .sort((a, b) => b.newest - a.newest);
 
-    const now = Date.now();
     for (const g of sortedGroups) {
-      this.renderGroup(g, now);
+      this.renderGroup(g);
     }
   }
 
-  renderGroup({ cwd, items }, now) {
-    const recent = items.filter((s) => s.mtime && now - s.mtime <= SEVEN_DAYS_MS);
-    const older = items.filter((s) => !s.mtime || now - s.mtime > SEVEN_DAYS_MS);
-    const expanded = this.groupExpanded.get(cwd) === true;
+  // Tree-like group: header collapses by default. click cycles
+  //   collapsed (only header) -> partial (5 latest) -> stays partial.
+  // 'show more N' button promotes partial -> full (all items).
+  // '收起' button demotes full -> partial (back to 5).
+  renderGroup({ cwd, items }) {
+    const state = this.groupState.get(cwd) || 'collapsed';
 
-    // group header
+    // header (always rendered)
     const header = document.createElement('li');
-    header.className = 'group-header';
+    header.className = 'group-header state-' + state;
+    const chev = document.createElement('span');
+    chev.className = 'group-chev';
+    chev.textContent = state === 'collapsed' ? '›' : '▾';
     const path = document.createElement('span');
     path.className = 'group-path';
     path.textContent = lastSeg(cwd);
@@ -116,33 +121,41 @@ export class Sidebar {
     const count = document.createElement('span');
     count.className = 'group-count';
     count.textContent = String(items.length);
+    header.appendChild(chev);
     header.appendChild(path);
     header.appendChild(count);
+    header.addEventListener('click', () => {
+      const cur = this.groupState.get(cwd) || 'collapsed';
+      this.groupState.set(cwd, cur === 'collapsed' ? 'partial' : 'collapsed');
+      this.refreshHistory();
+    });
     this.historyListEl.appendChild(header);
 
-    // recent (last 7 days) — always shown
-    const visible = expanded ? items : recent;
-    if (visible.length === 0) {
-      const empty = document.createElement('li');
-      empty.className = 'group-empty';
-      empty.textContent = '7 天内无记录';
-      this.historyListEl.appendChild(empty);
-    } else {
-      for (const s of visible) this.appendHistoryItem(s);
-    }
+    if (state === 'collapsed') return;
 
-    // show more / collapse toggle
-    const hidden = items.length - visible.length;
-    if (hidden > 0 || expanded) {
+    const visible = state === 'full' ? items : items.slice(0, PARTIAL_LIMIT);
+    for (const s of visible) this.appendHistoryItem(s);
+
+    if (state === 'partial' && items.length > PARTIAL_LIMIT) {
       const more = document.createElement('li');
       more.className = 'group-more';
-      more.textContent = expanded ? '收起' : `显示更多 ${hidden}`;
+      more.textContent = `show more ${items.length - PARTIAL_LIMIT}`;
       more.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.groupExpanded.set(cwd, !expanded);
+        this.groupState.set(cwd, 'full');
         this.refreshHistory();
       });
       this.historyListEl.appendChild(more);
+    } else if (state === 'full' && items.length > PARTIAL_LIMIT) {
+      const less = document.createElement('li');
+      less.className = 'group-more';
+      less.textContent = '收起';
+      less.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.groupState.set(cwd, 'partial');
+        this.refreshHistory();
+      });
+      this.historyListEl.appendChild(less);
     }
   }
 
