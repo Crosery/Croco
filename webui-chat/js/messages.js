@@ -189,7 +189,9 @@ export class MessageView {
       enhanceCodeBlocks(blk.el);
     } else if (blk.type === 'thinking') {
       blk.summary.textContent = '思考过程';
-      blk.el.open = false;
+      // keep open so users can read the full reasoning trace; matches
+      // tokenicode where thinking content stays visible after the turn.
+      blk.el.open = true;
     } else if (blk.type === 'tool_use') {
       // pretty-print the now-complete JSON
       try {
@@ -268,6 +270,7 @@ export class MessageView {
   renderThinking(text) {
     const details = document.createElement('details');
     details.className = 'msg thinking';
+    details.open = true; // tokenicode-style: thinking visible by default
     const summary = document.createElement('summary');
     summary.textContent = '思考过程';
     const body = document.createElement('div');
