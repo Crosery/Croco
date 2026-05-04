@@ -203,11 +203,14 @@ export class SessionManager {
       }
     }
 
-    // v1 simplification: forward all assistant/user messages as stream.delta
-    // (tool_use blocks are embedded in assistant message.content[]; granular
-    //  stream.tool_use extraction is deferred to Plan 4 MetricParser).
+    // Forward as stream.delta:
+    //   - assistant / user (message-level snapshots)
+    //   - stream_event (token-level partial: message_start, content_block_*,
+    //     message_stop) emitted when --include-partial-messages is set
+    // Forward as stream.complete:
+    //   - result (turn-end, with usage/cost/duration)
     let method: string | null = null;
-    if (msg.type === 'assistant' || msg.type === 'user') method = 'stream.delta';
+    if (msg.type === 'assistant' || msg.type === 'user' || msg.type === 'stream_event') method = 'stream.delta';
     else if (msg.type === 'result') method = 'stream.complete';
 
     if (method) {

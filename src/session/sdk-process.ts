@@ -23,7 +23,17 @@ export class SdkProcess extends EventEmitter {
   start(): void {
     if (this.child) throw new Error('process already started');
 
-    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
+    // claude 2.1.123 requires --verbose when --output-format=stream-json is set,
+    // otherwise child exits 1 with: "When using --print, --output-format=stream-json requires --verbose"
+    // --include-partial-messages enables true token-level streaming: emits stream_event
+    // notifications (message_start / content_block_start|delta|stop / message_stop) in
+    // addition to the message-level assistant / result events.
+    const args = [
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+    ];
     if (this.opts.model) args.push('--model', this.opts.model);
     if (this.opts.resumeFromSessionId) args.push('--resume', this.opts.resumeFromSessionId);
 
