@@ -40,35 +40,80 @@ export class Sidebar {
     }
   }
 
+  // look up the firstUserPreview for an instance's sessionId from the
+  // history cache. returns null for brand-new instances that haven't yet
+  // produced a jsonl entry visible to project.sessions_all.
+  previewFor(sessionId) {
+    if (!this.cachedSessions || !sessionId) return null;
+    const hit = this.cachedSessions.find((s) => s.sessionId === sessionId);
+    return hit?.firstUserPreview || null;
+  }
+
   async refreshInstances() {
     const list = await this.client.call('session.list', {});
     this.instanceListEl.innerHTML = '';
     if (!list || list.length === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = '无活跃实例';
+      li.textContent = '无活跃对话';
       this.instanceListEl.appendChild(li);
       return;
     }
+    // group instances by cwd just like history; instance groups always
+    // expanded (no chevron) since the count is small
+    const groups = new Map();
     for (const inst of list) {
-      const li = document.createElement('li');
-      li.dataset.id = inst.id;
-      if (inst.id === this.activeId) li.classList.add('active');
-      const dot = document.createElement('span');
-      dot.className = 'badge' + (inst.status !== 'active' ? ' dead' : '');
-      const name = document.createElement('span');
-      name.className = 'name';
-      name.textContent = lastSeg(inst.cwd);
-      name.title = inst.cwd + '\n' + inst.id;
-      const meta = document.createElement('span');
-      meta.className = 'meta';
-      meta.textContent = inst.model.replace('claude-', '').replace(/-202\d+/, '');
-      li.appendChild(dot);
-      li.appendChild(name);
-      li.appendChild(meta);
-      li.addEventListener('click', () => this.onSelectInstance(inst));
-      this.instanceListEl.appendChild(li);
+      const key = inst.cwd || '?';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(inst);
     }
+    const sortedGroups = [...groups.entries()]
+      .map(([cwd, items]) => ({
+        cwd,
+        items: items.sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0)),
+        newest: items[0]?.lastActiveAt || 0,
+      }))
+      .sort((a, b) => b.newest - a.newest);
+
+    const frag = document.createDocumentFragment();
+    for (const g of sortedGroups) {
+      const header = document.createElement('li');
+      header.className = 'group-header inst-group';
+      const path = document.createElement('span');
+      path.className = 'group-path';
+      path.textContent = lastSeg(g.cwd);
+      path.title = g.cwd;
+      const count = document.createElement('span');
+      count.className = 'group-count';
+      count.textContent = String(g.items.length);
+      header.appendChild(path);
+      header.appendChild(count);
+      frag.appendChild(header);
+
+      for (const inst of g.items) {
+        const li = document.createElement('li');
+        li.dataset.id = inst.id;
+        if (inst.id === this.activeId) li.classList.add('active');
+        const dot = document.createElement('span');
+        dot.className = 'badge' + (inst.status !== 'active' ? ' dead' : '');
+        const name = document.createElement('span');
+        name.className = 'name';
+        // pull preview from history cache by sessionId; brand-new instances
+        // (no jsonl yet) fall back to a short instance id label
+        const preview = this.previewFor(inst.sessionId);
+        name.textContent = preview || ('· ' + inst.id.slice(0, 6));
+        name.title = `${inst.cwd}\n${inst.id}\nsession ${inst.sessionId}\nmodel ${inst.model}`;
+        const meta = document.createElement('span');
+        meta.className = 'meta';
+        meta.textContent = relTime(inst.lastActiveAt);
+        li.appendChild(dot);
+        li.appendChild(name);
+        li.appendChild(meta);
+        li.addEventListener('click', () => this.onSelectInstance(inst));
+        frag.appendChild(li);
+      }
+    }
+    this.instanceListEl.appendChild(frag);
   }
 
   // fetch sessions from server (only when needed), then render. toggling a

@@ -37,10 +37,17 @@ export class SdkProcess extends EventEmitter {
     if (this.opts.model) args.push('--model', this.opts.model);
     if (this.opts.resumeFromSessionId) args.push('--resume', this.opts.resumeFromSessionId);
 
-    this.child = spawn(this.opts.binary, args, {
-      cwd: this.opts.cwd,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    try {
+      this.child = spawn(this.opts.binary, args, {
+        cwd: this.opts.cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // typical causes: EBADF when zombie children exhaust pipe fds; ENOENT
+      // when the cli binary path is wrong; EACCES on a non-executable path
+      throw new Error(`spawn ${this.opts.binary} failed (${msg}). 通常因为 cc 子进程残留过多耗尽 fd 资源，可重启 server 或清理 zombie 进程`);
+    }
 
     this.child.stdout!.on('data', (chunk: Buffer) => this.handleStdout(chunk.toString('utf8')));
     this.child.stderr!.on('data', (chunk: Buffer) => {

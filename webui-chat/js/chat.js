@@ -53,27 +53,22 @@ export class ChatSession {
     } catch { /* fall back to caller-provided instance */ }
 
     this.instance = instance;
-    this.systemInfo = null; // reset, new instance has fresh init
-    // reset turn-level state so the previous chat's busy/pill don't leak
-    // into this attach (was: switching mid-stream left busy=true and the
-    // composer looked enabled but sendMessage silently dropped clicks)
+    this.systemInfo = null;
     this.busy = false;
     this.lockLost = false;
-    this.headTitle.textContent = instance.cwd.split('/').pop() || instance.cwd;
-    this.headMeta.textContent = `${instance.model} · ${instance.id.slice(0, 8)}`;
+    // initial header — title falls back to cwd until the transcript reveals
+    // the first user message; meta shows cwd-last-segment + short model + id
+    const cwdLast = (instance.cwd.split('/').pop()) || instance.cwd;
+    const shortModel = instance.model.replace('claude-', '').replace(/-202\d+/, '');
+    this.headTitle.textContent = cwdLast;
+    this.headMeta.textContent = `${cwdLast}  ·  ${shortModel}  ·  ${instance.id.slice(0, 8)}`;
     if (this.headCtx) this.headCtx.textContent = '';
-    // sync the global model dropdown so it reflects what *this* instance is
-    // running. silently no-op if the model isn't in the option list (legacy
-    // / custom values from cli)
     if (this.composer.modelSelect) {
       const sel = this.composer.modelSelect;
       const has = [...sel.options].some((o) => o.value === instance.model);
       if (has) sel.value = instance.model;
     }
 
-    // pull whatever's been written to disk for this session so the user
-    // sees the existing conversation instead of a blank pane. fresh
-    // instances will have an empty (or missing) jsonl — fall back silently.
     this.view.clear();
     let hadHistory = false;
     try {
@@ -81,9 +76,17 @@ export class ChatSession {
       if (messages && messages.length > 0) {
         this.view.renderTranscript(messages);
         hadHistory = true;
+        // promote the first user message to chat-title (matches how the
+        // sidebar history list shows session previews)
+        const firstUser = messages.find((x) => x.role === 'user' && x.type === 'text');
+        if (firstUser?.content) this.headTitle.textContent = firstUser.content.slice(0, 60).trim();
       }
-    } catch { /* missing jsonl: brand-new session, no history yet */ }
+    } catch { /* missing jsonl: brand-new session */ }
     if (!hadHistory) this.view.showEmpty('已连接，开始对话');
+
+    // populate ctx pill from the most recent usage in jsonl so users see
+    // their token budget immediately on attach, not only after the next turn
+    this.pullLastUsage();
 
     try {
       await this.client.call('lock.acquire', { instanceId: instance.id });
@@ -168,6 +171,23 @@ export class ChatSession {
     if (m && m.type === 'result' && m.usage) this.updateContext(m.usage);
     this.busy = false;
     this.enableComposer();
+  }
+
+  // Reverse-scan the raw transcript for the most recent usage record so the
+  // ctx pill can show the current token budget the instant a chat is opened
+  // (without it the pill stays empty until the next turn completes).
+  async pullLastUsage() {
+    if (!this.instance) return;
+    try {
+      const entries = await this.client.call('project.transcript', { sessionId: this.instance.sessionId });
+      if (!Array.isArray(entries)) return;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const r = entries[i].raw;
+        if (!r || typeof r !== 'object') continue;
+        if (r.type === 'result' && r.usage) { this.updateContext(r.usage); return; }
+        if (r.type === 'assistant' && r.message?.usage) { this.updateContext(r.message.usage); return; }
+      }
+    } catch { /* no jsonl yet for fresh session */ }
   }
 
   updateContext(usage) {

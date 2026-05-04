@@ -89,6 +89,12 @@ client.onStatus((s) => {
 
 client.onNotification((method) => {
   if (method === 'session.lifecycle') sidebar.refreshInstances();
+  // a turn just finished: jsonl now has a firstUserPreview for the new
+  // sessionId; force-refresh history cache so the instance li can show
+  // the conversation preview instead of the id fallback
+  if (method === 'stream.complete') {
+    sidebar.refreshHistory(true).then(() => sidebar.refreshInstances());
+  }
 });
 
 // Model selector: changing it actually swaps the running instance.
@@ -103,14 +109,17 @@ dom.modelSelect.addEventListener('change', async () => {
   const oldInst = chat.instance;
   if (oldInst.model === newModel) return;
   try {
-    // detach first so lock is released cleanly before we kill the old instance
+    // detach + kill old first so the old child process releases its fds
+    // before spawning the new one. avoids EBADF on heavy swap traffic
+    // where zombies + new spawn race on a fd-tight system.
     await chat.detach();
+    await client.call('session.kill', { instanceId: oldInst.id }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 250));
     const newInst = await client.call('session.create', {
       cwd: oldInst.cwd,
       model: newModel,
       resumeFromSessionId: oldInst.sessionId,
     });
-    await client.call('session.kill', { instanceId: oldInst.id }).catch(() => {});
     await sidebar.refreshInstances();
     sidebar.setActive(newInst.id);
     await chat.attach(newInst);
