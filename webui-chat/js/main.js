@@ -221,7 +221,7 @@ async function boot() {
   const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/`;
   try {
     await client.connect(wsUrl);
-    await Promise.all([sidebar.refreshInstances(), sidebar.refreshHistory()]);
+    await Promise.all([sidebar.refreshInstances(), sidebar.refreshHistory(true)]);
   } catch (e) {
     view.appendError('connect failed: ' + (e.message || e));
   }

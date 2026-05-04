@@ -92,7 +92,9 @@ export class ProjectScanner {
       for (const f of files) {
         let meta;
         try {
-          meta = await readSessionMetadata(f.path);
+          // fast path: sidebar listing only needs cwd / firstUserPreview /
+          // firstMessageAt — skip the full-file scan that messageCount needs
+          meta = await readSessionMetadata(f.path, { fast: true });
         } catch {
           continue;
         }

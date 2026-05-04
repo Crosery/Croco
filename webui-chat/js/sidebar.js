@@ -29,6 +29,8 @@ export class Sidebar {
     // group cwd -> 'collapsed' | 'partial' | 'full'. default = collapsed
     // (only header shown). partial = 5 latest. full = all items.
     this.groupState = new Map();
+    // cache of sessions_all so toggling a group doesn't trigger an RPC
+    this.cachedSessions = null;
   }
 
   setActive(id) {
@@ -69,26 +71,33 @@ export class Sidebar {
     }
   }
 
-  async refreshHistory() {
-    // pull a wide net so grouping has enough data; server supports limit/offset
-    const sessions = await this.client.call('project.sessions_all', { limit: 200 });
-    this.historyListEl.innerHTML = '';
-    if (!sessions || sessions.length === 0) {
+  // fetch sessions from server (only when needed), then render. toggling a
+  // group state only re-renders from cache — no RPC roundtrip.
+  async refreshHistory(force = false) {
+    if (force || !this.cachedSessions) {
+      this.cachedSessions = await this.client.call('project.sessions_all', { limit: 200 });
+    }
+    this.renderHistory();
+  }
+
+  renderHistory() {
+    const sessions = this.cachedSessions || [];
+    if (sessions.length === 0) {
+      this.historyListEl.innerHTML = '';
       const li = document.createElement('li');
       li.className = 'empty';
       li.textContent = '无历史';
       this.historyListEl.appendChild(li);
       return;
     }
-
-    // group by cwd
+    // group by cwd, sort within + across, build all DOM in a fragment to
+    // skip 24+ separate reflows
     const groups = new Map();
     for (const s of sessions) {
       const key = s.cwd || '?';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(s);
     }
-    // sort each group by mtime desc, sort groups by their newest session mtime desc
     const sortedGroups = [...groups.entries()]
       .map(([cwd, items]) => {
         items.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
@@ -96,19 +105,18 @@ export class Sidebar {
       })
       .sort((a, b) => b.newest - a.newest);
 
-    for (const g of sortedGroups) {
-      this.renderGroup(g);
-    }
+    const frag = document.createDocumentFragment();
+    for (const g of sortedGroups) this.renderGroup(g, frag);
+    this.historyListEl.replaceChildren(frag);
   }
 
   // Tree-like group: header collapses by default. click cycles
   //   collapsed (only header) -> partial (5 latest) -> stays partial.
   // 'show more N' button promotes partial -> full (all items).
   // '收起' button demotes full -> partial (back to 5).
-  renderGroup({ cwd, items }) {
+  renderGroup({ cwd, items }, parent) {
     const state = this.groupState.get(cwd) || 'collapsed';
 
-    // header (always rendered)
     const header = document.createElement('li');
     header.className = 'group-header state-' + state;
     const chev = document.createElement('span');
@@ -127,14 +135,14 @@ export class Sidebar {
     header.addEventListener('click', () => {
       const cur = this.groupState.get(cwd) || 'collapsed';
       this.groupState.set(cwd, cur === 'collapsed' ? 'partial' : 'collapsed');
-      this.refreshHistory();
+      this.renderHistory();
     });
-    this.historyListEl.appendChild(header);
+    parent.appendChild(header);
 
     if (state === 'collapsed') return;
 
     const visible = state === 'full' ? items : items.slice(0, PARTIAL_LIMIT);
-    for (const s of visible) this.appendHistoryItem(s);
+    for (const s of visible) this.appendHistoryItem(s, parent);
 
     if (state === 'partial' && items.length > PARTIAL_LIMIT) {
       const more = document.createElement('li');
@@ -143,9 +151,9 @@ export class Sidebar {
       more.addEventListener('click', (e) => {
         e.stopPropagation();
         this.groupState.set(cwd, 'full');
-        this.refreshHistory();
+        this.renderHistory();
       });
-      this.historyListEl.appendChild(more);
+      parent.appendChild(more);
     } else if (state === 'full' && items.length > PARTIAL_LIMIT) {
       const less = document.createElement('li');
       less.className = 'group-more';
@@ -153,13 +161,13 @@ export class Sidebar {
       less.addEventListener('click', (e) => {
         e.stopPropagation();
         this.groupState.set(cwd, 'partial');
-        this.refreshHistory();
+        this.renderHistory();
       });
-      this.historyListEl.appendChild(less);
+      parent.appendChild(less);
     }
   }
 
-  appendHistoryItem(s) {
+  appendHistoryItem(s, parent) {
     const li = document.createElement('li');
     const name = document.createElement('span');
     name.className = 'name';
@@ -171,6 +179,6 @@ export class Sidebar {
     li.appendChild(name);
     li.appendChild(meta);
     li.addEventListener('click', () => this.onSelectHistory(s));
-    this.historyListEl.appendChild(li);
+    parent.appendChild(li);
   }
 }

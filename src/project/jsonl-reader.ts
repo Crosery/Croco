@@ -20,8 +20,16 @@ const PREVIEW_MAX = 100;
  * authoritative absolute path on each user/assistant message.
  * `firstUserPreview` is the first user-typed text content, with system-injected
  * messages (command tags, continuation summaries) skipped.
+ *
+ * Use the `fast` option when the caller does not need accurate `messageCount`
+ * (e.g. flat session listing in the sidebar): the scanner stops as soon as
+ * cwd, firstUserPreview and firstMessageAt are all populated, slashing per-file
+ * IO for large transcripts. lastMessageAt and messageCount fall back to null/0.
  */
-export async function readSessionMetadata(filePath: string): Promise<SessionMetadata> {
+export async function readSessionMetadata(
+  filePath: string,
+  opts: { fast?: boolean } = {}
+): Promise<SessionMetadata> {
   const meta: SessionMetadata = {
     cwd: null,
     firstUserPreview: null,
@@ -60,6 +68,13 @@ export async function readSessionMetadata(filePath: string): Promise<SessionMeta
     if (meta.firstUserPreview === null && isUserMessage(o)) {
       const text = extractUserText(o);
       if (text !== null) meta.firstUserPreview = text;
+    }
+
+    if (opts.fast && meta.cwd !== null && meta.firstUserPreview !== null && meta.firstMessageAt !== null) {
+      // close the read stream so the for-await loop ends without scanning
+      // the rest of the file
+      rl.close();
+      break;
     }
   }
 
