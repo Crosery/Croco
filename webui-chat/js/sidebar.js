@@ -1,4 +1,4 @@
-const PARTIAL_LIMIT = 5; // sessions shown when a group is in 'partial' state
+const PARTIAL_LIMIT = 5;
 
 function lastSeg(path) {
   if (!path) return '?';
@@ -6,9 +6,6 @@ function lastSeg(path) {
   return cleaned.split('/').pop() || cleaned || '?';
 }
 
-// Compact label: keep last two segments so /tmp and /private/tmp don't
-// collapse, but long paths like /Users/crosery/work_file/AI-Crosery don't
-// take an entire sidebar row. Full path is still in hover title.
 function displayPath(path) {
   if (!path) return '?';
   const parts = path.split('/').filter(Boolean);
@@ -25,159 +22,128 @@ function relTime(ts) {
   if (m < 60) return m + 'm';
   const h = Math.floor(m / 60);
   if (h < 24) return h + 'h';
-  const d = Math.floor(h / 24);
-  return d + 'd';
+  return Math.floor(h / 24) + 'd';
 }
 
+// Sidebar: a single conversation list grouped by cwd. each entry represents
+// either a saved session on disk or a live ephemeral instance with no jsonl
+// yet. on click the parent decides whether to attach an existing live
+// instance or spawn a new one resuming from the saved sessionId.
 export class Sidebar {
-  constructor({ client, instanceListEl, historyListEl, onSelectInstance, onSelectHistory }) {
+  constructor({ client, listEl, onSelectConversation }) {
     this.client = client;
-    this.instanceListEl = instanceListEl;
-    this.historyListEl = historyListEl;
-    this.onSelectInstance = onSelectInstance;
-    this.onSelectHistory = onSelectHistory;
-    this.activeId = null;
-    // group cwd -> 'collapsed' | 'partial' | 'full'. default = collapsed
-    // (only header shown). partial = 5 latest. full = all items.
+    this.listEl = listEl;
+    this.onSelectConversation = onSelectConversation;
+    this.activeInstanceId = null;
+    this.activeSessionId = null;
     this.groupState = new Map();
-    // cache of sessions_all so toggling a group doesn't trigger an RPC
     this.cachedSessions = null;
+    this.cachedInstances = null;
   }
 
-  setActive(id) {
-    this.activeId = id;
-    for (const li of this.instanceListEl.querySelectorAll('li')) {
-      li.classList.toggle('active', li.dataset.id === id);
-    }
+  setActive(instanceId, sessionId) {
+    this.activeInstanceId = instanceId || null;
+    this.activeSessionId = sessionId || null;
+    this.renderHistory();
   }
 
-  // look up the firstUserPreview for an instance's sessionId from the
-  // history cache. returns null for brand-new instances that haven't yet
-  // produced a jsonl entry visible to project.sessions_all.
   previewFor(sessionId) {
     if (!this.cachedSessions || !sessionId) return null;
     const hit = this.cachedSessions.find((s) => s.sessionId === sessionId);
     return hit?.firstUserPreview || null;
   }
 
-  async refreshInstances() {
-    const list = await this.client.call('session.list', {});
-    this.instanceListEl.innerHTML = '';
-    if (!list || list.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'empty';
-      li.textContent = '无活跃对话';
-      this.instanceListEl.appendChild(li);
-      return;
-    }
-    // group instances by cwd just like history; instance groups always
-    // expanded (no chevron) since the count is small
-    const groups = new Map();
-    for (const inst of list) {
-      const key = inst.cwd || '?';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(inst);
-    }
-    const sortedGroups = [...groups.entries()]
-      .map(([cwd, items]) => ({
-        cwd,
-        items: items.sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0)),
-        newest: items[0]?.lastActiveAt || 0,
-      }))
-      .sort((a, b) => b.newest - a.newest);
-
-    const frag = document.createDocumentFragment();
-    for (const g of sortedGroups) {
-      const header = document.createElement('li');
-      header.className = 'group-header inst-group';
-      const path = document.createElement('span');
-      path.className = 'group-path';
-      path.textContent = displayPath(g.cwd);
-      path.title = g.cwd;
-      const count = document.createElement('span');
-      count.className = 'group-count';
-      count.textContent = String(g.items.length);
-      header.appendChild(path);
-      header.appendChild(count);
-      frag.appendChild(header);
-
-      for (const inst of g.items) {
-        const li = document.createElement('li');
-        li.dataset.id = inst.id;
-        if (inst.id === this.activeId) li.classList.add('active');
-        const dot = document.createElement('span');
-        dot.className = 'badge' + (inst.status !== 'active' ? ' dead' : '');
-        const name = document.createElement('span');
-        name.className = 'name';
-        // pull preview from history cache by sessionId; brand-new instances
-        // (no jsonl yet) fall back to a short instance id label
-        const preview = this.previewFor(inst.sessionId);
-        if (preview) {
-          name.textContent = preview;
-          name.classList.remove('placeholder');
-        } else {
-          name.textContent = '新对话';
-          name.classList.add('placeholder');
-        }
-        name.title = `${inst.cwd}\n${inst.id}\nsession ${inst.sessionId}\nmodel ${inst.model}`;
-        const meta = document.createElement('span');
-        meta.className = 'meta';
-        meta.textContent = relTime(inst.lastActiveAt);
-        li.appendChild(dot);
-        li.appendChild(name);
-        li.appendChild(meta);
-        li.addEventListener('click', () => this.onSelectInstance(inst));
-        frag.appendChild(li);
-      }
-    }
-    this.instanceListEl.appendChild(frag);
-  }
-
-  // fetch sessions from server (only when needed), then render. toggling a
-  // group state only re-renders from cache — no RPC roundtrip.
-  async refreshHistory(force = false) {
-    if (force || !this.cachedSessions) {
-      this.cachedSessions = await this.client.call('project.sessions_all', { limit: 200 });
-    }
+  // refresh both data sources, then render. force=true bypasses cache.
+  async refreshAll(force = false) {
+    const [sessions, instances] = await Promise.all([
+      force || !this.cachedSessions
+        ? this.client.call('project.sessions_all', { limit: 200 })
+        : Promise.resolve(this.cachedSessions),
+      this.client.call('session.list', {}),
+    ]);
+    this.cachedSessions = sessions || [];
+    this.cachedInstances = instances || [];
     this.renderHistory();
   }
 
+  // back-compat for outside callers — both refresh paths now go through
+  // the unified loader since the two lists share state
+  async refreshInstances() { await this.refreshAll(false); }
+  async refreshHistory(force = false) { await this.refreshAll(force); }
+
   renderHistory() {
     const sessions = this.cachedSessions || [];
-    if (sessions.length === 0) {
-      this.historyListEl.innerHTML = '';
-      const li = document.createElement('li');
-      li.className = 'empty';
-      li.textContent = '无历史';
-      this.historyListEl.appendChild(li);
-      return;
+    const instances = this.cachedInstances || [];
+
+    // index live instances by sessionId so we can mark sessions as active
+    // and detect "fresh" instances whose sessionId hasn't yet appeared on
+    // disk
+    const liveBySession = new Map();
+    for (const inst of instances) {
+      if (inst.sessionId) liveBySession.set(inst.sessionId, inst);
     }
-    // group by cwd, sort within + across, build all DOM in a fragment to
-    // skip 24+ separate reflows
-    const groups = new Map();
+
+    // build conversation entries: every saved session + every live
+    // instance whose sessionId isn't already on disk (synthetic "新对话")
+    const entries = [];
+    const seenSession = new Set();
     for (const s of sessions) {
-      const key = s.cwd || '?';
+      seenSession.add(s.sessionId);
+      const live = liveBySession.get(s.sessionId);
+      entries.push({
+        kind: live ? 'live' : 'saved',
+        cwd: s.cwd,
+        sessionId: s.sessionId,
+        instanceId: live?.id || null,
+        instance: live || null,
+        firstUserPreview: s.firstUserPreview,
+        mtime: live ? Math.max(s.mtime || 0, live.lastActiveAt || 0) : (s.mtime || 0),
+      });
+    }
+    for (const inst of instances) {
+      if (inst.sessionId && seenSession.has(inst.sessionId)) continue;
+      entries.push({
+        kind: 'fresh',
+        cwd: inst.cwd,
+        sessionId: inst.sessionId,
+        instanceId: inst.id,
+        instance: inst,
+        firstUserPreview: null,
+        mtime: inst.lastActiveAt || inst.createdAt || 0,
+      });
+    }
+
+    // group by cwd, sort within (newest first), sort groups by their newest
+    const groups = new Map();
+    for (const e of entries) {
+      const key = e.cwd || '?';
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(s);
+      groups.get(key).push(e);
     }
     const sortedGroups = [...groups.entries()]
       .map(([cwd, items]) => {
-        items.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+        items.sort((a, b) => b.mtime - a.mtime);
         return { cwd, items, newest: items[0]?.mtime || 0 };
       })
       .sort((a, b) => b.newest - a.newest);
 
+    this.listEl.innerHTML = '';
+    if (sortedGroups.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = '无会话';
+      this.listEl.appendChild(li);
+      return;
+    }
+
     const frag = document.createDocumentFragment();
     for (const g of sortedGroups) this.renderGroup(g, frag);
-    this.historyListEl.replaceChildren(frag);
+    this.listEl.appendChild(frag);
   }
 
-  // Tree-like group: header collapses by default. click cycles
-  //   collapsed (only header) -> partial (5 latest) -> stays partial.
-  // 'show more N' button promotes partial -> full (all items).
-  // '收起' button demotes full -> partial (back to 5).
   renderGroup({ cwd, items }, parent) {
-    const state = this.groupState.get(cwd) || 'collapsed';
+    const liveCount = items.filter((it) => it.kind !== 'saved').length;
+    const state = this.groupState.get(cwd) || (liveCount > 0 ? 'partial' : 'collapsed');
 
     const header = document.createElement('li');
     header.className = 'group-header state-' + state;
@@ -191,11 +157,21 @@ export class Sidebar {
     const count = document.createElement('span');
     count.className = 'group-count';
     count.textContent = String(items.length);
-    header.appendChild(chev);
-    header.appendChild(path);
-    header.appendChild(count);
+    if (liveCount > 0) {
+      const liveDot = document.createElement('span');
+      liveDot.className = 'group-live-dot';
+      liveDot.title = liveCount + ' 个实例运行中';
+      header.appendChild(chev);
+      header.appendChild(path);
+      header.appendChild(liveDot);
+      header.appendChild(count);
+    } else {
+      header.appendChild(chev);
+      header.appendChild(path);
+      header.appendChild(count);
+    }
     header.addEventListener('click', () => {
-      const cur = this.groupState.get(cwd) || 'collapsed';
+      const cur = this.groupState.get(cwd) || (liveCount > 0 ? 'partial' : 'collapsed');
       this.groupState.set(cwd, cur === 'collapsed' ? 'partial' : 'collapsed');
       this.renderHistory();
     });
@@ -204,14 +180,14 @@ export class Sidebar {
     if (state === 'collapsed') return;
 
     const visible = state === 'full' ? items : items.slice(0, PARTIAL_LIMIT);
-    for (const s of visible) this.appendHistoryItem(s, parent);
+    for (const e of visible) this.appendEntry(e, parent);
 
     if (state === 'partial' && items.length > PARTIAL_LIMIT) {
       const more = document.createElement('li');
       more.className = 'group-more';
       more.textContent = `show more ${items.length - PARTIAL_LIMIT}`;
-      more.addEventListener('click', (e) => {
-        e.stopPropagation();
+      more.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         this.groupState.set(cwd, 'full');
         this.renderHistory();
       });
@@ -220,8 +196,8 @@ export class Sidebar {
       const less = document.createElement('li');
       less.className = 'group-more';
       less.textContent = '收起';
-      less.addEventListener('click', (e) => {
-        e.stopPropagation();
+      less.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         this.groupState.set(cwd, 'partial');
         this.renderHistory();
       });
@@ -229,18 +205,47 @@ export class Sidebar {
     }
   }
 
-  appendHistoryItem(s, parent) {
+  appendEntry(entry, parent) {
     const li = document.createElement('li');
+    li.dataset.sessionId = entry.sessionId || '';
+    if (entry.instanceId) li.dataset.instanceId = entry.instanceId;
+    const isActive =
+      (this.activeInstanceId && this.activeInstanceId === entry.instanceId) ||
+      (this.activeSessionId && this.activeSessionId === entry.sessionId);
+    if (isActive) li.classList.add('active');
+
+    if (entry.kind !== 'saved') {
+      // live instance — green dot
+      const dot = document.createElement('span');
+      dot.className = 'badge';
+      li.appendChild(dot);
+    } else {
+      // saved session — neutral spacer to keep grid alignment
+      const spacer = document.createElement('span');
+      spacer.className = 'badge ghost';
+      li.appendChild(spacer);
+    }
+
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = (s.firstUserPreview || s.sessionId.slice(0, 8)).slice(0, 80);
-    name.title = (s.cwd || '') + '\nsession ' + s.sessionId;
+    if (entry.firstUserPreview) {
+      name.textContent = entry.firstUserPreview.slice(0, 80);
+    } else if (entry.kind === 'fresh') {
+      name.textContent = '新对话';
+      name.classList.add('placeholder');
+    } else {
+      name.textContent = entry.sessionId.slice(0, 8);
+      name.classList.add('placeholder');
+    }
+    name.title = `${entry.cwd}\nsession ${entry.sessionId}` + (entry.instance ? `\n${entry.instance.model}\nlive ${entry.instance.id}` : '');
+
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = relTime(s.mtime);
+    meta.textContent = relTime(entry.mtime);
+
     li.appendChild(name);
     li.appendChild(meta);
-    li.addEventListener('click', () => this.onSelectHistory(s));
+    li.addEventListener('click', () => this.onSelectConversation(entry));
     parent.appendChild(li);
   }
 }

@@ -26,7 +26,6 @@ initTheme();
 const dom = {
   connDot: $('conn-dot'),
   connText: $('conn-text'),
-  instanceList: $('instance-list'),
   historyList: $('history-list'),
   btnNew: $('btn-new'),
   chatTitle: $('chat-title'),
@@ -51,25 +50,30 @@ const chat = new ChatSession({
 });
 const sidebar = new Sidebar({
   client,
-  instanceListEl: dom.instanceList,
-  historyListEl: dom.historyList,
-  onSelectInstance: async (inst) => {
-    sidebar.setActive(inst.id);
-    await chat.attach(inst);
-  },
-  onSelectHistory: async (s) => {
-    await chat.detach();
-    sidebar.setActive(null);
-    dom.chatTitle.textContent = s.firstUserPreview || s.sessionId;
-    dom.chatMeta.textContent = (s.cwd || '') + ' · ' + s.sessionId.slice(0, 8);
+  listEl: dom.historyList,
+  // unified entry handler: live entries attach directly, saved entries
+  // auto-spawn an instance with resumeFromSessionId then attach. tokenicode-
+  // style — user never sees the live/saved distinction explicitly.
+  onSelectConversation: async (entry) => {
+    if (entry.instance) {
+      sidebar.setActive(entry.instanceId, entry.sessionId);
+      await chat.attach(entry.instance);
+      return;
+    }
+    // saved session — spawn fresh instance resuming from this sessionId
     view.clear();
-    view.showEmpty('加载历史中...');
+    view.showEmpty('恢复会话中...');
     try {
-      const messages = await client.call('project.transcript_structured', { sessionId: s.sessionId });
-      view.renderTranscript(messages);
-      addResumeBar(s);
+      const inst = await client.call('session.create', {
+        cwd: entry.cwd,
+        model: dom.modelSelect.value,
+        resumeFromSessionId: entry.sessionId,
+      });
+      await sidebar.refreshAll(true);
+      sidebar.setActive(inst.id, inst.sessionId);
+      await chat.attach(inst);
     } catch (e) {
-      view.appendError('加载失败: ' + (e.message || JSON.stringify(e)));
+      view.appendError('恢复会话失败: ' + (e.message || JSON.stringify(e)));
     }
   },
 });
@@ -88,13 +92,10 @@ client.onStatus((s) => {
 });
 
 client.onNotification((method) => {
-  if (method === 'session.lifecycle') sidebar.refreshInstances();
+  if (method === 'session.lifecycle') sidebar.refreshAll(false);
   // a turn just finished: jsonl now has a firstUserPreview for the new
-  // sessionId; force-refresh history cache so the instance li can show
-  // the conversation preview instead of the id fallback
-  if (method === 'stream.complete') {
-    sidebar.refreshHistory(true).then(() => sidebar.refreshInstances());
-  }
+  // sessionId; force-refresh history cache so li can show preview
+  if (method === 'stream.complete') sidebar.refreshAll(true);
 });
 
 // Model selector: changing it actually swaps the running instance.
@@ -120,8 +121,8 @@ dom.modelSelect.addEventListener('change', async () => {
       model: newModel,
       resumeFromSessionId: oldInst.sessionId,
     });
-    await sidebar.refreshInstances();
-    sidebar.setActive(newInst.id);
+    await sidebar.refreshAll(true);
+    sidebar.setActive(newInst.id, newInst.sessionId);
     await chat.attach(newInst);
     view.appendNotice('已切换模型为 ' + shortModel(newModel) + ' 上下文已 resume');
   } catch (e) {
@@ -141,8 +142,8 @@ dom.btnNew.addEventListener('click', async () => {
   const model = dom.modelSelect.value;
   try {
     const inst = await client.call('session.create', { cwd, model });
-    await sidebar.refreshInstances();
-    sidebar.setActive(inst.id);
+    await sidebar.refreshAll(true);
+    sidebar.setActive(inst.id, inst.sessionId);
     await chat.attach(inst);
   } catch (e) {
     view.appendError('创建失败: ' + (e.message || JSON.stringify(e)));
@@ -176,41 +177,6 @@ function submit() {
   chat.sendMessage(text);
 }
 
-function addResumeBar(historySession) {
-  const bar = document.createElement('div');
-  bar.className = 'resume-bar';
-  const info = document.createElement('span');
-  info.textContent = '只读历史 · ';
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn-resume';
-  btn.textContent = '基于此会话继续';
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    btn.textContent = '创建中...';
-    const cwd = historySession.cwd || prompt('cwd - 绝对路径', '/tmp');
-    if (!cwd) { btn.disabled = false; btn.textContent = '基于此会话继续'; return; }
-    try {
-      const inst = await client.call('session.create', {
-        cwd,
-        model: dom.modelSelect.value,
-        resumeFromSessionId: historySession.sessionId,
-      });
-      await sidebar.refreshInstances();
-      sidebar.setActive(inst.id);
-      await chat.attach(inst);
-    } catch (e) {
-      view.appendError('resume failed: ' + (e.message || JSON.stringify(e)));
-      btn.disabled = false;
-      btn.textContent = '基于此会话继续';
-    }
-  });
-  bar.appendChild(info);
-  bar.appendChild(btn);
-  view.root.appendChild(bar);
-  view.scrollBottom();
-}
-
 function injectThemeToggle() {
   const foot = document.querySelector('.sidebar-foot');
   if (!foot || document.getElementById('btn-theme')) return;
@@ -240,7 +206,7 @@ async function boot() {
   const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/`;
   try {
     await client.connect(wsUrl);
-    await Promise.all([sidebar.refreshInstances(), sidebar.refreshHistory(true)]);
+    await sidebar.refreshAll(true);
   } catch (e) {
     view.appendError('connect failed: ' + (e.message || e));
   }

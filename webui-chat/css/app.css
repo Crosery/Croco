@@ -291,6 +291,30 @@ input, textarea, .composer select, #conn-text {
 }
 .list li .badge.dead { background: var(--text-4); }
 .list li .badge.dead::after { display: none; }
+/* saved (no live instance) — invisible spacer to keep grid alignment */
+.list li .badge.ghost { background: transparent; }
+.list li .badge.ghost::after { display: none; }
+/* small live indicator next to group count */
+.list li.group-header .group-live-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  margin-left: var(--s-1);
+  margin-right: var(--s-1);
+  position: relative;
+  flex-shrink: 0;
+}
+.list li.group-header .group-live-dot::after {
+  content: '';
+  position: absolute; inset: -3px;
+  border-radius: 50%;
+  background: var(--ok);
+  opacity: 0.16;
+  animation: dot-pulse 2s var(--ease) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .list li.group-header .group-live-dot::after { animation: none; }
+}
 
 .list li .name {
   flex: 1;
