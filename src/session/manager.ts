@@ -207,10 +207,12 @@ export class SessionManager {
     //   - assistant / user (message-level snapshots)
     //   - stream_event (token-level partial: message_start, content_block_*,
     //     message_stop) emitted when --include-partial-messages is set
+    //   - system (subtype: init carries slash_commands / skills / tools, etc;
+    //     emitted at the start of every turn — clients should cache once)
     // Forward as stream.complete:
     //   - result (turn-end, with usage/cost/duration)
     let method: string | null = null;
-    if (msg.type === 'assistant' || msg.type === 'user' || msg.type === 'stream_event') method = 'stream.delta';
+    if (msg.type === 'assistant' || msg.type === 'user' || msg.type === 'stream_event' || msg.type === 'system') method = 'stream.delta';
     else if (msg.type === 'result') method = 'stream.complete';
 
     if (method) {

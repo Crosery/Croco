@@ -493,6 +493,19 @@ input, textarea, .composer select, #conn-text {
   min-width: 0;
   direction: rtl;
 }
+.chat-ctx {
+  font-family: var(--font-mono);
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-ctx:empty { display: none; }
+.chat-ctx.warn { color: var(--warn); border-color: color-mix(in oklab, var(--warn), transparent 60%); }
 
 .messages {
   flex: 1;
@@ -947,6 +960,48 @@ details.msg.tool .tool-input code {
   width: 100%;
   max-width: var(--msg-max);
   margin: 0 auto;
+}
+
+/* parent of textarea must be relative for popover positioning */
+.composer #composer { position: relative; }
+
+/* slash + skill popover */
+.slash-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--surface-1);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-md);
+  padding: var(--s-1);
+  z-index: 10;
+  display: none;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+}
+.slash-popover.open { display: block; }
+.slash-popover .sp-section {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--text-4);
+  padding: var(--s-2) var(--s-3) var(--s-1);
+}
+.slash-popover .sp-item {
+  font-family: var(--font-mono);
+  font-size: var(--t-sm);
+  color: var(--text-2);
+  padding: 6px var(--s-3);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  user-select: none;
+}
+.slash-popover .sp-item.active {
+  background: var(--accent-soft);
+  color: var(--text-1);
 }
 
 .composer textarea {

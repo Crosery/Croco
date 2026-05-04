@@ -2,6 +2,7 @@ import { CcClient } from './client.js';
 import { Sidebar } from './sidebar.js';
 import { MessageView } from './messages.js';
 import { ChatSession } from './chat.js';
+import { SlashPopover } from './slash-popover.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,6 +31,7 @@ const dom = {
   btnNew: $('btn-new'),
   chatTitle: $('chat-title'),
   chatMeta: $('chat-meta'),
+  chatCtx: $('chat-ctx'),
   messages: $('messages'),
   input: $('input'),
   send: $('btn-send'),
@@ -45,6 +47,7 @@ const chat = new ChatSession({
   composer: { input: dom.input, send: dom.send },
   headTitle: dom.chatTitle,
   headMeta: dom.chatMeta,
+  headCtx: dom.chatCtx,
 });
 const sidebar = new Sidebar({
   client,
@@ -214,6 +217,13 @@ function injectThemeToggle() {
   if (link) foot.insertBefore(btn, link);
   else foot.appendChild(btn);
 }
+
+// slash + skill popover wired to the textarea
+const slash = new SlashPopover({
+  input: dom.input,
+  anchor: dom.input,
+  getSystemInfo: () => chat.systemInfo,
+});
 
 async function boot() {
   injectThemeToggle();
