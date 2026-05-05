@@ -290,6 +290,27 @@ export class ChatSession {
     try {
       await this.client.call('session.send', { instanceId: this.instance.id, content: text });
     } catch (e) {
+      // RPC 4030 = "must hold lock to send". Common races: (a) heartbeat
+      // missed and TTL swept while idle, (b) cc-server restart cleared the
+      // locks table, (c) another client took the lock. Try lock.acquire +
+      // resend once before surfacing — if (a)/(b), acquire by same clientId
+      // succeeds idempotently and the user never sees an error; if (c) the
+      // acquire itself raises and we report the conflict.
+      const looksLikeLock = e?.code === 4030 || /must hold lock|holds the lock/i.test(e?.message || '');
+      if (looksLikeLock) {
+        try {
+          await this.client.call('lock.acquire', { instanceId: this.instance.id });
+          this.lockLost = false;
+          await this.client.call('session.send', { instanceId: this.instance.id, content: text });
+          return;
+        } catch (e2) {
+          this.view.endTurnStatus(null);
+          this.view.appendError('send failed: 锁被其他客户端持有，等对方放手或换会话');
+          this.busy = false;
+          this.enableComposer();
+          return;
+        }
+      }
       this.view.endTurnStatus(null);
       this.view.appendError('send failed: ' + (e.message || JSON.stringify(e)));
       this.busy = false;

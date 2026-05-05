@@ -411,6 +411,31 @@ const CONCIERGE_PERSONA = [
   '当用户表达"在 X 路径下开个新会话 / 新实例 / 新窗口"或快照里没有合适的现成会话时，主动给出 cc-create 链接；不要催用户自己去 sidebar 操作。',
 ].join('\n');
 
+// Sidebar 顶部机器人按钮入口：随时强制切回管家。痛点是程序自动加载历史会话
+// 后用户找不回管家页面（restoreLastAttach 把上次普通会话续上了）。这条路径
+// 优先 attach 已有的 active concierge instance（按 conciergeSet.sessions
+// 在 active list 里查），找不到才走 quickStartIfNeeded 创建新管家。
+async function openConcierge() {
+  try {
+    const list = await client.call('session.list', {});
+    const existing = list.find(i =>
+      conciergeSet.ids.has(i.id) || conciergeSet.sessions.has(i.sessionId)
+    );
+    if (existing) {
+      sidebar.setActive(existing.id, existing.sessionId);
+      await chat.attach(existing);
+      return;
+    }
+    // No active concierge instance — detach any current chat and bootstrap
+    // a fresh one. quickStartIfNeeded short-circuits if chat.instance is set,
+    // so detach first to force the create path.
+    await chat.detach();
+    await quickStartIfNeeded();
+  } catch (e) {
+    view.appendError('打开管家失败: ' + (e.message || e));
+  }
+}
+
 async function quickStartIfNeeded() {
   if (chat.instance) return true;
   try {
@@ -535,6 +560,7 @@ async function openConciergeHistory() {
     list.innerHTML = `<div class="concierge-history-empty">加载失败: ${e.message || e}</div>`;
   }
 }
+document.getElementById('btn-concierge-open')?.addEventListener('click', openConcierge);
 document.getElementById('btn-concierge-history')?.addEventListener('click', openConciergeHistory);
 document.getElementById('btn-concierge-history-close')?.addEventListener('click', () => {
   const m = document.getElementById('concierge-history-modal');
@@ -725,11 +751,24 @@ document.getElementById('btn-settings-server-test')?.addEventListener('click', s
 // browser navigate.
 async function jumpToInstance(target) {
   try {
+    // includeAll so we can detect a tombstoned id and recover via sessionId,
+    // instead of attaching a dead row and surfacing 'instance not running'
+    // on the next send. The concierge snapshot freezes ids at brief time;
+    // by the time the user clicks the link 5 minutes later that instance
+    // may have been reaped. Fall through to jumpToSession on the dead path.
     const list = await client.call('session.list', { includeAll: true });
     const inst = list.find(i => i.id === target)
       || list.find(i => i.id.startsWith(target));
     if (!inst) {
       view.appendError(`找不到实例 ${target}`);
+      return;
+    }
+    if (inst.status !== 'active') {
+      if (inst.sessionId) {
+        await jumpToSession(inst.sessionId);
+        return;
+      }
+      view.appendError(`实例 ${target} 已退出且无 sessionId 可恢复`);
       return;
     }
     sidebar.setActive(inst.id, inst.sessionId);
