@@ -42,7 +42,11 @@ export class LockManager {
       .prepare('SELECT * FROM locks WHERE instance_id = ?')
       .get(instanceId) as LockRow | undefined;
 
-    if (existing && existing.expires_at > now) {
+    // only reject when a different client holds an unexpired lock; same-client
+    // re-acquire is idempotent renewal so a page reload (which keeps clientId
+    // in localStorage) doesn't fail with "held by other" until the old lock
+    // TTL expires.
+    if (existing && existing.expires_at > now && existing.client_id !== clientId) {
       return { ok: false, owner: existing.client_id };
     }
 
@@ -59,6 +63,19 @@ export class LockManager {
 
     this.broadcastChange(instanceId, clientId);
     return { ok: true, expiresAt };
+  }
+
+  // Release every lock held by a given client. Called from the gateway's
+  // grace-timer expiration so a fully-disconnected client doesn't pin
+  // instances under a stale lock until the TTL sweeper kicks in.
+  releaseAllForClient(clientId: string): string[] {
+    const rows = this.opts.db
+      .prepare('SELECT instance_id FROM locks WHERE client_id = ?')
+      .all(clientId) as Array<{ instance_id: string }>;
+    if (rows.length === 0) return [];
+    this.opts.db.prepare('DELETE FROM locks WHERE client_id = ?').run(clientId);
+    for (const r of rows) this.broadcastChange(r.instance_id, null);
+    return rows.map((r) => r.instance_id);
   }
 
   release(instanceId: string, clientId: string): ReleaseResult {

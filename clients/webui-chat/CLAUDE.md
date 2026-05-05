@@ -1,0 +1,143 @@
+# clients/webui-chat/CLAUDE.md
+
+Web chat client. Vanilla JS ESM, no build pipeline. Connects to cc-server over WS using the RPC contract in `../../RPC.md`.
+
+## What it is
+
+Production chat UI: deepseek-style two-column layout (sidebar + chat), dark + light theme via `[data-theme]` attribute. **Default is light**; `localStorage['cc-theme']='dark'` switches to dark and persists. The dark/light toggle button in main.js writes to localStorage. A one-shot migration (`cc-theme-default-v` key, bumped to `'2'`) clears stale `cc-theme='dark'` left over from the previous default — bump that version string anytime the project default flips again. Tokens extracted from chat.deepseek.com computed styles (not eyeballed). Imports marked + DOMPurify + highlight.js as CDN ESM at runtime.
+
+## File layout
+
+```
+clients/webui-chat/
+├── index.html        two-column shell: sidebar + chat. composer inside chat,
+                      with two picker buttons (命令 / 技能) above the model
+                      selector + send.
+├── css/app.css       dark + light dual-theme tokens; .messages grid-template-
+                      columns: 1fr (full-width); user msg right-pinned with
+                      tokenicode-style 16px corners + 6px tail.
+└── js/
+    ├── main.js          boot, glue, theme toggle, cmd+J shortcut, model dropdown
+                         change → kill old + create new + resumeFromSessionId.
+                         Wires Sidebar, ChatSession, Picker x2, SlashPopover.
+    ├── client.js        JSON-RPC client. Envelope unwrap, reconnect-friendly
+                         clientId persisted in localStorage, notification
+                         listener registry.
+    ├── chat.js          ChatSession owns one attached instance. Lifecycle:
+                         attach → pull session.list (real sessionId after
+                         system:init lands) → render transcript_structured →
+                         pull last usage → subscribe → pull session.system_info
+                         (cached enriched commands+skills) → enable composer.
+                         applyTranscriptDiff() for live updates: id-based
+                         strict-prefix check, append-only fast path,
+                         backfillToolResults / backfillThinking on tail.
+    ├── messages.js      DOM rendering. handleStreamEvent dispatches
+                         content_block_start/delta/stop. Text blocks rerender
+                         markdown each rAF (incomplete fenced code is fine —
+                         marked tolerates trailing ```). thinking blocks
+                         created empty during stream (encrypted), filled by
+                         backfillThinking() from jsonl plaintext after
+                         turn-end. tool blocks render input + later get
+                         backfilled toolResultContent from
+                         transcript-parser's pairing.
+    ├── sidebar.js       Conversation list grouped by cwd, plus "最近" flat
+                         list (top-7 by mtime) above the cwd-grouped tree.
+                         Scroll-into-view on setActive only (not on
+                         renderHistory triggered by group toggle / watcher).
+                         Auto-expand cwd group only when active session is
+                         NOT already shown in 最近.
+    ├── renderer.js      markdown helpers (load CDN ESM at top, no build).
+    ├── picker.js        Generic button-triggered dropdown. Used by both 命令
+                         and 技能 buttons. Items are {name, description}
+                         objects; renders name + desc two-line card. Selecting
+                         an item calls the constructor's `onPick(name)`
+                         callback (in main.js → ChipManager.add). Items
+                         use `click`; the document-level closer uses
+                         `pointerdown` so taps outside close before any click.
+    ├── slash-popover.js Typing '/' in textarea opens an inline popover
+                         filtering commands+skills. Selecting strips the
+                         leading "/<query>" the user typed and calls
+                         `onPick(name)` so the entry lands as a chip, not
+                         as inline textarea text. Composition events
+                         tracked so IME input doesn't fire spurious matches.
+    ├── cmd-tray.js      (legacy/unused; the persistent chip tray was
+                         replaced by Picker buttons. Safe to delete in a
+                         future cleanup pass.)
+    └── (settings modal lives directly in main.js openSettings/closeSettings,
+         no separate file. Triggered by sidebar-foot 设置 button. Contains
+         theme radio (light/dark) and an Android-only "更换服务器地址" button
+         that calls window.AndroidBridge.openSettings() — the cc-android
+         WebView wrap exposes that bridge to pop the native SettingsScreen.)
+```
+
+## Key behaviours and where they live
+
+| Behaviour | File / function |
+|---|---|
+| Live transcript updates from external claude (terminal) | `chat.js applyTranscriptDiff` ← `transcript.changed` notification ← server's jsonl-watcher |
+| Diff-append (no full repaint, no scroll thrash) | `chat.js applyTranscriptDiff` id-based prefix check |
+| Thinking shown but encrypted in stream-json | `chat.js backfillThinkingFromTranscript` reads jsonl after turn-end |
+| Tool result backfill | `chat.js backfillToolResults` ← `messages.js renderToolUse` |
+| WebSearch / WebFetch / Read result extraction | server-side `transcript-parser.extractToolResultText`; client just renders the string |
+| Picker dropdown w/ descriptions | `picker.js render` + `chat.systemInfo.{commands,skills}` (objects) |
+| Picker works with no instance attached | `main.js refreshGlobalSystemInfo` calls `session.system_info` with no instanceId → server returns global cache or filesystem-enumerated fallback |
+| Picker buttons enable rule | `chat.js enableComposer / disableComposer` toggle input/send AND `cmdPickerBtn`/`skillPickerBtn` together. Only `disableComposer('busy')` (turn in flight) disables the pickers — detach / dead / no-instance paths keep them enabled so the global `getItems` fallback is reachable. Earlier code unconditionally disabled pickers in `disableComposer` and never re-enabled them, leaving them grey after the first model swap. |
+| Picker contents on every turn | `chat.js onDelta` for `system:init` does NOT derive `commands`/`skills` itself — cli reports loop/schedule/claude-api as `skills`, but those belong in 命令, not 技能. Only the server's `enrichSystemInit` (skill-meta.ts) can do the split because it walks `~/.claude/skills/`. So `onDelta` calls `session.system_info(instanceId)` async on every system:init and overwrites `chat.systemInfo` with the enriched result; previous `commands`/`skills` arrays are preserved until the RPC lands so the picker doesn't flicker. The earlier `slash_commands minus skills` shortcut put SDK skills into 技能 column, very visible in the concierge instance whose bootstrap turn fires immediately. |
+| Lock heartbeat | `chat.js startHeartbeat` every 15s |
+| Reconnect-friendly clientId | `client.js` persists in localStorage; gateway grace-window matches on reconnect |
+| WS auto-reconnect | `client.js openSocket / scheduleReconnect`: onclose triggers exponential backoff 1/2/4/8/16/30s capped at 30s. Pending RPC handlers reject with `'disconnected'` so the UI doesn't hang. `visibilitychange` cancels the pending timer and tries immediately when the tab/WebView returns to foreground (resets `reconnectAttempt` to 0). Status flow exposes `connecting / open / closed / reconnecting` for the dot indicator. |
+| Mid-stream reconnect recovery | `chat.js reattach` snapshots `busy || view.streamBlocks.size > 0` BEFORE rebuilding server state. When set, the ws dropped mid-turn (canonical Android trigger: backgrounding while output was streaming) — cli kept running, wrote message_stop / result to jsonl, but stream.complete will never arrive on the new socket. Without recovery: `busy=true` mutes `onTranscriptChanged` forever and the partial DOM block is duplicated by the diff path's tail-append. Fix: force `busy=false`, `view.endTurnStatus(null)`, and full `renderTranscript` repaint from jsonl on the streaming branch (idle reconnects keep the cheap `applyTranscriptDiff` path so scroll position is preserved). |
+| Re-attach after reconnect | `main.js` `onStatus` watches for the transition `(closed|reconnecting|...) → open`; when it fires it calls `sidebar.refreshAll(true)` and `chat.reattach()` (NOT `chat.attach`). `reattach` rebuilds server-side state — `lock.acquire` + restart heartbeat + `session.subscribe` + `session.system_info` — and runs `applyTranscriptDiff` to append anything new from jsonl without touching the existing DOM. The full `attach` path does `view.clear()` + full re-render, which flickered the screen on every reconnect (background → foreground triggered this every time). With no active instance, just refreshes global picker fallback. |
+| Restore last-attached on reload | `main.js LAST_ATTACH_KEY = 'cc-last-attached'` localStorage entry written on every `chat.onAttach` (concierge instances skipped via `isConcierge`). On boot, after ws + sidebar refresh, `restoreLastAttach` resolves the entry against `session.list`; if the instance is gone but the sessionId is still on disk (`project.sessions_all`), it spins up a fresh instance with `resumeFromSessionId` so the conversation continues. `session.lifecycle dead` for the persisted instanceId clears the entry. This is what makes Android background-kill survive — when the WebView is destroyed and reloads from URL, the user lands back in the same conversation instead of the empty 'pick a session' state. |
+| Resume saved session uses original model | `main.js readLastModelFromTranscript` reverse-scans for last assistant `message.model` before `session.create`. cli writes the model without cc-server's `[1m]` suffix even when the session was spawned with the 1M variant, so the helper checks the dropdown: if the `<base>[1m]` form is currently selected, it returns that instead of the stripped jsonl value. Without this the ctx pill shoots to 100% on a long resume because `modelMaxContext` would fall back to 200k. |
+| Ctx pill sanity guard | `chat.js updateContext` ignores any `usage` payload where `input + cache_read + cache_creation > max * 1.5` (logically impossible: that triple is everything fed to the model this turn, and max is the window). When that hits, it `console.warn`s the full usage + model and keeps the previous pill value. Real-life trigger seen: Android ctx pill briefly showed `2065k / 1000k · 100%` with no jsonl record matching — origin still unknown, the guard catches it without misleading the user, and the warn lets us trace upstream next time. The pill also shows `>100%` instead of clamping to `100%` so out-of-window values are visually distinct from "context full". |
+| Model swap placeholder guard | `main.js modelSelect change` refreshes `oldInst` from `session.list` before swap. If `sessionId === id` (cli `system:init` hasn't landed yet) it spawns the new instance WITHOUT `resumeFromSessionId` and shows '未恢复上下文' notice. Without the guard, claude CLI received the cc-server internal id as a session id, errored `No conversation found with session ID: <id>`, and crash-restarted 3× before `markDead`. |
+| Concierge cross-session links | `main.js` handles three href schemes on `#messages` clicks: `cc-jump:<instanceId>` → `jumpToInstance` (attach live), `cc-jump-session:<sessionId>` → `jumpToSession` (attach live or `session.create` with `resumeFromSessionId`), `cc-create:<cwd>` → `createAtCwd` (`session.create` at that cwd using composer's currently selected model). The persona in `CONCIERGE_PERSONA` instructs the model to emit these links; `renderer.js` `ALLOWED_URI_REGEX` whitelists the schemes so DOMPurify keeps them. |
+| Tool / thinking detail default | Settings modal radio "工具 / 思考详情" persists `localStorage['cc-detail-default']` as `collapsed` (default) or `expanded`. `messages.js` `detailDefaultOpen()` reads it and is consulted at every `<details>` creation site (streaming `openBlock` thinking + tool, streaming `closeBlock` thinking finalize, transcript-replay `renderThinking` + `renderToolUse`). On radio change, `main.js` calls `view.applyDetailDefaultToAll()` to flip every existing `details.msg.tool, details.msg.thinking` immediately. |
+
+## ws connection
+
+```js
+const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/?clientId=...`;
+```
+
+This means **the client connects to whoever served the HTML**. With `[serve] static = "auto"` (default) cc-server itself serves the HTML, so the URL is right by construction. With `[serve] static = "off"` (pure ws server mode) the HTML lives elsewhere; that host needs to either be on the same origin as cc-server or the client config needs explicit ws URL injection (not yet wired).
+
+## Mobile layout (≤640px)
+
+`css/app.css` tail block ` @media (max-width: 640px)`:
+- `#app` collapses to one column; sidebar becomes a fixed left drawer (82vw, max 320px) with `transform:translateX(-100%)` default → `.open` slides in.
+- `#sidebar-backdrop` overlay (`inset:0`, `rgba(0,0,0,.42)`) appears beside `.sidebar.open`. Tapping it closes the drawer.
+- `chat-head` reserves 56px on the left for `#btn-sidebar-toggle` (44×44 hamburger), with `padding: 6px 10px 6px 56px` to keep header compact. `chat-title` shrinks to `--t-md`; `chat-meta` (cwd path) is hidden on mobile because the path is too long for the narrow header.
+- Composer textarea forced to `font-size:16px` (this also kills iOS auto-zoom but is harmless on Android). Buttons and picker items get `min-height:40-56px` for touch targets.
+
+`js/main.js` near the top wires the drawer: tap the hamburger toggles `.open` on sidebar + backdrop; tapping the backdrop or any conversation item under `#history-list` auto-closes (via `matchMedia('(max-width:640px)')`). The handler is short and self-contained, lives in an immediately-invoked block before `dom`/`client` setup so the rest of the code is unchanged.
+
+The `cc-android` WebView client is the consumer of this layout — the same HTML/CSS/JS bundle is what the Android app loads, so any sidebar/composer/picker change here ships to both ends with no Android-side work.
+
+## Performance notes
+
+- Long transcripts use `static-load` class to suppress per-msg fade-in animation (otherwise visible waterfall on attach).
+- Message-level virtualization not implemented; with thousands of messages DOM gets big. Acceptable for current usage — revisit if it gets sluggish.
+- Markdown re-render throttled to one per `requestAnimationFrame` per text block during streaming.
+- jsonl watcher debounce 50ms server-side + 50ms client throttle; transcript fetch + diff renders ~10-50ms typical.
+
+## Gotchas
+
+- **systemInfo arrives mid-turn**: cc-server caches `system:init` per-instance + globally. attach calls `session.system_info` to pull the cache; if cache empty (cc-server just started) the RPC falls back to filesystem-enumerated commands+skills so the picker isn't blank.
+- **pointerdown for the document-level closer, click for items**: the document closer uses pointerdown so taps outside the dropdown close it before any click leaks through. Picker / slash-popover items themselves use **click**, not pointerdown — on mobile, pointerdown fires the moment a finger touches down and would select an item before the user could swipe-scroll the list. Click only fires on a real "down + up at the same place," so dragging to scroll passes through cleanly. The document closer skips when `e.target` is inside the dropdown, so the click survives.
+- **crypto.randomUUID needs secure context**: HTTP-over-LAN (`http://192.168.x.x:7777/`) is not a secure context, so `crypto.randomUUID` is undefined and throws. `client.js` exports `generateUuidV4()` that falls back to `crypto.getRandomValues` (which IS available in any context) when `randomUUID` is missing. Don't reintroduce a bare `crypto.randomUUID()` call anywhere or the cc-android WebView client breaks at boot with `Uncaught TypeError: crypto.randomUUID is not a function`.
+- **IME composition for slash-popover**: `compositionstart` / `compositionend` events track Chinese/JP/KR IME state so the popover doesn't dance on pinyin half-input.
+- **don't listen for `transcript.changed` on busy turns**: `chat.js onTranscriptChanged` skips reload when `this.busy` is true; otherwise own stream rendering fights jsonl-driven repaint.
+- **lock failures are silent by design** (since mobile WebView wrap landed): `lock.acquire` on attach and `lock.heartbeat` reacquire both `console.warn` instead of `appendError` because mobile + desktop attached to the same instance trip them constantly during normal multi-client browsing. Real send-time conflicts still surface — `session.send` returns 4030 and chat.js:224 still does `appendError('send failed: ...')`. If you want a richer "another client holds the lock" UX (offer to take over), build it on top of the 4030 path; do not regress to noisy attach-time errors.
+- **lastMessages cache invariants**: synced after attach (initial render), after onComplete + backfill (streaming-rendered turn merged), after applyTranscriptDiff. Never set during streaming itself.
+- **`restoreLastAttach` must not pass `includeAll`**: cc-server retains dead instance rows in db indefinitely. With `includeAll: true` the first `find(i => i.id === last.instanceId)` happily matches a tombstone whose id is the persisted one — attach succeeds, but the next `session.send` raises `instance not running` from `manager.ts:134`. Active-only forces the id branch to miss and the sessionId branch to pick up the auto-resumed live instance bootstrap created on cc-server restart (same sessionId, new id). Symptom seen on Android after enabling launchd autostart: WebView reloads from cached URL, picks up dead localStorage entry, send fails on first try.
+
+## Adding a new client
+
+If you write a different client (Android, IDE plugin, etc.) connecting to the same cc-server, the protocol contract is in `../../RPC.md`. Notable client responsibilities:
+- generate + persist a stable `clientId` (UUID); pass as `?clientId=<uuid>` query on ws connect
+- send heartbeats < 30s for any held lock
+- handle the 7 broadcast events listed in `../../src/CLAUDE.md`
+- thinking is in jsonl, not in stream — call `project.transcript_structured` after `stream.complete` to surface plaintext
+- tool results: prefer `toolResultContent` (server already pairs from `block.content`) over the raw `toolUseResult` side-channel

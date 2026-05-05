@@ -11,9 +11,6 @@ import type { DbHandle } from '../db/client.js';
 
 const log = rootLogger.child('gateway');
 
-const CHAT_ROOT = fileURLToPath(new URL('../../webui-chat', import.meta.url));
-const CONSOLE_ROOT = fileURLToPath(new URL('../../web', import.meta.url));
-
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -23,18 +20,35 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-function resolveStatic(rawPath: string): { root: string; relPath: string } | null {
-  if (rawPath === '/console') return { root: CONSOLE_ROOT, relPath: 'index.html' };
-  if (rawPath.startsWith('/console/')) {
-    const sub = rawPath.slice('/console/'.length);
-    return { root: CONSOLE_ROOT, relPath: sub === '' ? 'index.html' : sub };
-  }
-  return { root: CHAT_ROOT, relPath: rawPath === '/' ? 'index.html' : rawPath.slice(1) };
+// A static-route maps a URL prefix (e.g. '/' or '/console') to a filesystem
+// root directory. Longer prefixes match first; '/' is the catch-all. The
+// gateway no longer hardcodes any client — bootstrap decides what (if
+// anything) to serve, so a pure-ws mode is just `staticRoutes: []`.
+export interface StaticRoute {
+  prefix: string;
+  root: string;
 }
 
-async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
+function resolveStatic(rawPath: string, routes: StaticRoute[]): { root: string; relPath: string } | null {
+  if (routes.length === 0) return null;
+  // longest-prefix match so '/console/foo' picks /console before '/'
+  const sorted = [...routes].sort((a, b) => b.prefix.length - a.prefix.length);
+  for (const r of sorted) {
+    if (r.prefix === '/') {
+      return { root: r.root, relPath: rawPath === '/' ? 'index.html' : rawPath.slice(1) };
+    }
+    if (rawPath === r.prefix) return { root: r.root, relPath: 'index.html' };
+    if (rawPath.startsWith(r.prefix + '/')) {
+      const sub = rawPath.slice(r.prefix.length + 1);
+      return { root: r.root, relPath: sub === '' ? 'index.html' : sub };
+    }
+  }
+  return null;
+}
+
+async function serveStatic(req: IncomingMessage, res: ServerResponse, routes: StaticRoute[]): Promise<void> {
   const rawPath = (req.url ?? '/').split('?')[0] ?? '/';
-  const route = resolveStatic(rawPath);
+  const route = resolveStatic(rawPath, routes);
   if (!route) {
     res.statusCode = 404;
     res.end('not found');
@@ -67,6 +81,9 @@ export interface GatewayConfig {
   db?: DbHandle;
   graceSeconds?: number;
   onClientExpire?: (clientId: string) => void;
+  // [] = pure ws mode (no HTTP serving). default if unset is also [];
+  // bootstrap fills in same-repo client dirs unless `[serve] static = "off"`.
+  staticRoutes?: StaticRoute[];
 }
 
 export interface GatewayHandle {
@@ -82,8 +99,9 @@ interface ClientState {
 }
 
 export async function startGateway(cfg: GatewayConfig): Promise<GatewayHandle> {
+  const staticRoutes = cfg.staticRoutes ?? [];
   const httpServer = createServer((req, res) => {
-    serveStatic(req, res).catch((err) => {
+    serveStatic(req, res, staticRoutes).catch((err) => {
       log.error('static serve failed', { error: err instanceof Error ? err.message : String(err) });
       if (!res.headersSent) {
         res.statusCode = 500;

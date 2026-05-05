@@ -28,11 +28,16 @@ export class SdkProcess extends EventEmitter {
     // --include-partial-messages enables true token-level streaming: emits stream_event
     // notifications (message_start / content_block_start|delta|stop / message_stop) in
     // addition to the message-level assistant / result events.
+    // --settings alwaysThinkingEnabled=true is the actual switch that makes the cli
+    // emit `thinking` content blocks (verified against TOKENICODE's spawn code on github);
+    // --effort high tunes thinking depth for opus, ignored on models without thinking.
     const args = [
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
+      '--effort', 'high',
+      '--settings', '{"alwaysThinkingEnabled":true}',
     ];
     if (this.opts.model) args.push('--model', this.opts.model);
     if (this.opts.resumeFromSessionId) args.push('--resume', this.opts.resumeFromSessionId);
@@ -44,9 +49,19 @@ export class SdkProcess extends EventEmitter {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      // typical causes: EBADF when zombie children exhaust pipe fds; ENOENT
-      // when the cli binary path is wrong; EACCES on a non-executable path
-      throw new Error(`spawn ${this.opts.binary} failed (${msg}). 通常因为 cc 子进程残留过多耗尽 fd 资源，可重启 server 或清理 zombie 进程`);
+      // EBADF here is usually a node child_process pipe-table race, not fd exhaustion;
+      // ENOENT = wrong binary path; EACCES = non-executable. Restarting cc-server
+      // clears the in-process fd table state and is the fastest fix.
+      const code = (err as NodeJS.ErrnoException)?.code ?? '';
+      const hint =
+        code === 'EBADF'
+          ? 'node child_process 的 fd 表状态异常，重启 cc-server 即可恢复（不是系统 fd 耗尽）'
+          : code === 'ENOENT'
+          ? `binary 路径不存在: ${this.opts.binary}，检查 paths.claude_binary 配置`
+          : code === 'EACCES'
+          ? `binary 不可执行: ${this.opts.binary}，chmod +x 后重试`
+          : '检查 binary 路径与 stdio 状态';
+      throw new Error(`spawn ${this.opts.binary} failed (${msg}). ${hint}`);
     }
 
     this.child.stdout!.on('data', (chunk: Buffer) => this.handleStdout(chunk.toString('utf8')));
@@ -61,7 +76,12 @@ export class SdkProcess extends EventEmitter {
     });
   }
 
-  send(content: string): void {
+  // content can be a plain string (single-text-block shorthand) or an array
+  // of Anthropic Messages API content blocks — typically [{type:'text',text}]
+  // plus zero or more {type:'image', source:{type:'base64', media_type, data}}.
+  // Forwarded verbatim into the cli's stream-json stdin; the cli passes it
+  // through to the API.
+  send(content: string | unknown[]): void {
     if (!this.child || !this.child.stdin || this.child.stdin.destroyed) {
       throw new Error('process not running');
     }

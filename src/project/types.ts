@@ -40,6 +40,13 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   type: 'text' | 'tool_use' | 'thinking';
   content: string;
+  /**
+   * Images attached to a user message. Anthropic API ships them as
+   * {type:'image', source:{type:'base64', media_type, data}}; we store the
+   * data in compact form so the web client can render them after a
+   * post-turn transcript reload.
+   */
+  images?: Array<{ mediaType: string; data: string }>;
   toolName?: string;
   toolInput?: unknown;
   toolResultContent?: string;

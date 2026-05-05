@@ -1,7 +1,7 @@
 {
-  "name": "cc-server",
-  "version": "0.1.0",
-  "description": "Claude Code remote control server",
+  "name": "croco",
+  "version": "0.2.0",
+  "description": "Croco — Claude Code CLI remote-control server (WebSocket JSON-RPC + multi-client)",
   "type": "module",
   "private": true,
   "scripts": {

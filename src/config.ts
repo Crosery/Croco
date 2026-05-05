@@ -9,6 +9,10 @@ export interface Config {
   client: { grace_seconds: number };
   restart: { auto_resume_window_minutes: number; crash_burst_limit: number };
   paths: { claude_binary: string; runai_binary: string; db: string };
+  // serve.static = "auto"  → host the same-repo clients/ at /, /console
+  // serve.static = "off"   → pure ws mode, the gateway 404s every HTTP req
+  // (clients have to be hosted somewhere else and connect via ws explicitly).
+  serve: { static: 'auto' | 'off' };
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -21,6 +25,7 @@ export const DEFAULT_CONFIG: Config = {
     runai_binary: 'runai',
     db: join(homedir(), '.config', 'cc-server', 'state.db'),
   },
+  serve: { static: 'auto' },
 };
 
 export function loadConfig(path: string): Config {

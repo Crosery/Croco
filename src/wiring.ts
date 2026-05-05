@@ -6,6 +6,7 @@ import type { LockManager } from './lock/manager.js';
 import type { RunaiBridge } from './runai/bridge.js';
 import type { SessionManager } from './session/manager.js';
 import type { MetricParser } from './metric/parser.js';
+import { enrichSystemInit, enumerateFromFilesystem } from './project/skill-meta.js';
 
 export interface Deps {
   router: Router;
@@ -94,6 +95,25 @@ export function wireRoutes(deps: Deps): void {
     const p = (params ?? {}) as { includeAll?: boolean };
     return rpcOk(sessionManager.list({ includeAll: p.includeAll }));
   });
+  router.register('session.system_info', (params) => {
+    const p = (params ?? {}) as { instanceId?: unknown };
+    // when instanceId is provided, return that instance's cache; otherwise
+    // fall back to the most recent init from any instance so the command/
+    // skill picker has something to show even before the user attaches.
+    const init = typeof p.instanceId === 'string'
+      ? sessionManager.getSystemInit(p.instanceId)
+      : sessionManager.getGlobalSystemInit();
+    if (!init) {
+      // no instance has emitted system:init yet (cc-server just restarted).
+      // fall back to filesystem enumeration so the picker still has items
+      // to show — covers ~/.claude/skills + the hardcoded builtin command
+      // table. project-local plugin commands come in once a session attaches.
+      const fallback = enumerateFromFilesystem();
+      return rpcOk({ raw: null, ...fallback, source: 'filesystem' });
+    }
+    const enriched = enrichSystemInit(init as unknown as { slash_commands?: unknown; skills?: unknown });
+    return rpcOk({ raw: init, ...enriched, source: 'init' });
+  });
   router.register('session.create', async (params) => {
     const p = (params ?? {}) as { cwd: unknown; model: unknown; resumeFromSessionId?: string };
     const cwd = requireString(p.cwd, 'cwd');
@@ -103,7 +123,14 @@ export function wireRoutes(deps: Deps): void {
   router.register('session.send', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown; content: unknown };
     const instanceId = requireString(p.instanceId, 'instanceId');
-    const content = requireString(p.content, 'content');
+    // content can be a plain string OR an array of Anthropic content blocks
+    // ({type:'text',text} | {type:'image', source:{...}}). The wire schema
+    // is intentionally permissive — sdk-process forwards it as-is into the
+    // cli's stream-json stdin.
+    const content = p.content;
+    if (typeof content !== 'string' && !Array.isArray(content)) {
+      throw new RpcError(-32602, 'content must be a string or an array of content blocks');
+    }
     const owner = lockManager.getOwner(instanceId);
     if (owner !== ctx.clientId) {
       throw new RpcError(4030, 'must hold lock to send');

@@ -58,7 +58,8 @@ does not interact with running CC instances.
 ### `project.transcript_structured`
 - params: `{ sessionId: string }`
 - data: `ChatMessage[]`
-- ChatMessage: `{ id, role: 'user'|'assistant', type: 'text'|'tool_use'|'thinking', content: string, toolName?, toolInput?, toolResultContent?, toolCompleted?, timestamp }`
+- ChatMessage: `{ id, role: 'user'|'assistant', type: 'text'|'tool_use'|'thinking', content: string, images?: Array<{mediaType, data}>, toolName?, toolInput?, toolResultContent?, toolCompleted?, timestamp }`
+  - `images` only present on user messages that included `{type:'image', source:{base64}}` content blocks (i.e. paste / file-upload from the web client). Web client reconstructs the content-block array to render thumbnails after a transcript reload.
 
 ---
 
@@ -106,10 +107,11 @@ Manages CC instances (claude CLI child processes). State persisted in
 - broadcasts: `session.lifecycle` with `status: 'active'`
 
 ### `session.send`
-- params: `{ instanceId: string, content: string }`
+- params: `{ instanceId: string, content: string | ContentBlock[] }`
+- ContentBlock: `{type:'text', text:string} | {type:'image', source:{type:'base64', media_type:string, data:string}}`
 - data: `{}`
-- error: `RpcError(4030, "must hold lock to send")` if caller is not the lock owner
-- Writes one stream-json line `{type:'user', message:{role:'user', content}}` to the child's stdin.
+- error: `RpcError(-32602, "content must be a string or an array of content blocks")` for malformed content; `RpcError(4030, "must hold lock to send")` if caller is not the lock owner
+- Writes one stream-json line `{type:'user', message:{role:'user', content}}` to the child's stdin. Plain string is shorthand for a single text block; array is forwarded verbatim and lets the cli pass image data through to the API.
 
 ### `session.kill`
 - params: `{ instanceId: string }`

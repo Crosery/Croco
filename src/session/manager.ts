@@ -35,6 +35,15 @@ export class SessionManager {
   private instances = new Map<string, InstanceState>();
   private shuttingDown = false;
   private subscribersByInstance = new Map<string, Map<string, 'stream' | 'metric' | 'both'>>();
+  // Cache the most recent system:init payload per instance. Used by the
+  // session.system_info RPC so a freshly-attached web client can render
+  // commands/skills immediately without waiting for the next turn to
+  // re-emit init.
+  private latestSystemInit = new Map<string, SdkMessage>();
+  // Last system:init seen across any instance — fallback for clients that
+  // haven't attached anything yet (so the command/skill picker can still
+  // show items).
+  private globalSystemInit: SdkMessage | null = null;
 
   constructor(private readonly opts: SessionManagerOpts) {
     // Rehydrate subscribers cache from DB so broadcast is consistent across server restarts
@@ -119,7 +128,7 @@ export class SessionManager {
     return this.toMeta(state);
   }
 
-  send(instanceId: string, content: string): void {
+  send(instanceId: string, content: string | unknown[]): void {
     const state = this.instances.get(instanceId);
     if (!state || state.status !== 'active') {
       throw new Error(`instance not running: ${instanceId}`);
@@ -163,6 +172,15 @@ export class SessionManager {
     }
   }
 
+  getSystemInit(instanceId: string): SdkMessage | null {
+    return this.latestSystemInit.get(instanceId) ?? null;
+  }
+
+  // any-instance fallback for picker UI when the client isn't attached yet
+  getGlobalSystemInit(): SdkMessage | null {
+    return this.globalSystemInit;
+  }
+
   getSubscribers(instanceId: string, kind: 'stream' | 'metric'): Set<string> {
     const subs = this.subscribersByInstance.get(instanceId);
     if (!subs) return new Set();
@@ -194,6 +212,11 @@ export class SessionManager {
     state.lastActiveAt = Date.now();
 
     if (msg.type === 'system' && msg['subtype'] === 'init') {
+      // cache the latest init payload — clients that attach mid-session
+      // (or after the first turn already streamed past) need a way to pull
+      // slash_commands / skills / tools without waiting for the next turn.
+      this.latestSystemInit.set(state.id, msg);
+      this.globalSystemInit = msg;
       const sid = msg['session_id'];
       if (typeof sid === 'string' && sid !== state.sessionId) {
         state.sessionId = sid;

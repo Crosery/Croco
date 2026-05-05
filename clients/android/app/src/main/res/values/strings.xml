@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Croco</string>
+    <string name="placeholder_title">Croco 客户端</string>
+    <string name="placeholder_subtitle">脚手架已就绪，等待协议层接入</string>
+</resources>

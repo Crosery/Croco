@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { loadConfig, defaultConfigPath, type Config } from './config.js';
 import { openDb, type DbHandle } from './db/client.js';
 import { Router } from './gateway/jsonrpc.js';
-import { startGateway, type GatewayHandle } from './gateway/server.js';
+import { startGateway, type GatewayHandle, type StaticRoute } from './gateway/server.js';
+import { fileURLToPath } from 'node:url';
 import { ProjectScanner } from './project/scanner.js';
+import { JsonlWatcher } from './project/jsonl-watcher.js';
 import { LockManager } from './lock/manager.js';
 import { RunaiBridge } from './runai/bridge.js';
 import { SessionManager } from './session/manager.js';
@@ -25,6 +27,7 @@ export interface BootstrapResult {
   sessionManager: SessionManager;
   isRunaiReady: () => boolean;
   metricParser: MetricParser;
+  jsonlWatcher: JsonlWatcher;
 }
 
 async function autoResumeOnStartup(
@@ -70,19 +73,38 @@ export async function bootstrap(): Promise<BootstrapResult> {
 
   const host = cfg.listen.address === 'auto' ? '127.0.0.1' : cfg.listen.address;
   let sessionManager: SessionManager | null = null;
+  let lockManager: LockManager | null = null;
+
+  // Decide what (if anything) the gateway should serve over HTTP. With
+  // serve.static = "auto" we expose the same-repo clients/ directory; with
+  // "off" we run pure ws (any client must be hosted elsewhere). This is
+  // the seam where the protocol layer decouples from the client UI: the
+  // gateway has zero knowledge of webui-chat or console, it just has a
+  // {prefix → root} routing table.
+  const staticRoutes: StaticRoute[] = cfg.serve.static === 'off' ? [] : [
+    { prefix: '/console', root: fileURLToPath(new URL('../clients/console', import.meta.url)) },
+    { prefix: '/', root: fileURLToPath(new URL('../clients/webui-chat', import.meta.url)) },
+  ];
+
   const handle = await startGateway({
     host,
     port: cfg.listen.port,
     router,
     db,
     graceSeconds: cfg.client.grace_seconds,
-    onClientExpire: (clientId) => sessionManager?.handleClientExpire(clientId),
+    staticRoutes,
+    onClientExpire: (clientId) => {
+      sessionManager?.handleClientExpire(clientId);
+      // also drop locks held by the gone-for-good client; otherwise instances
+      // stay pinned under a stale lock until the 30s TTL sweeper runs.
+      lockManager?.releaseAllForClient(clientId);
+    },
   });
 
   const projectsRoot = join(homedir(), '.claude', 'projects');
   const scanner = new ProjectScanner(projectsRoot);
 
-  const lockManager = new LockManager({
+  lockManager = new LockManager({
     db,
     broadcast: (n) => handle.broadcast(n),
     ttlSeconds: cfg.lock.ttl_seconds,
@@ -122,9 +144,25 @@ export async function bootstrap(): Promise<BootstrapResult> {
 
   await autoResumeOnStartup(db, mgr, cfg.restart.auto_resume_window_minutes);
 
+  // Live-update bridge for transcripts written by claude processes outside
+  // cc-server's control (e.g. user's terminal claude sharing the same project
+  // dir). Web clients subscribe to a sessionId and refresh transcript on
+  // change. cc-server's own spawned children write here too — their writes
+  // also fire this notification, but the client filters by busy state to
+  // avoid double-rendering during streaming turns.
+  const jsonlWatcher = new JsonlWatcher(projectsRoot);
+  jsonlWatcher.on('change', ({ sessionId }) => {
+    handle.broadcast({
+      jsonrpc: '2.0',
+      method: 'transcript.changed',
+      params: { sessionId },
+    });
+  });
+  jsonlWatcher.start();
+
   log.info('listening', { url: `ws://${host}:${handle.port}` });
   log.info('db opened', { path: cfg.paths.db });
   log.info('projects root', { path: projectsRoot });
 
-  return { cfg, db, router, handle, scanner, lockManager, runai, sessionManager: mgr, isRunaiReady, metricParser };
+  return { cfg, db, router, handle, scanner, lockManager, runai, sessionManager: mgr, isRunaiReady, metricParser, jsonlWatcher };
 }

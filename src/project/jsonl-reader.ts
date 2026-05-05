@@ -38,44 +38,49 @@ export async function readSessionMetadata(
     messageCount: 0,
   };
 
-  const rl = createInterface({
-    input: createReadStream(filePath, { encoding: 'utf-8' }),
-    crlfDelay: Infinity,
-  });
+  // hold the underlying ReadStream separately — `rl.close()` only ends the
+  // readline interface, it does NOT close the input stream's fd. without an
+  // explicit stream.destroy() in the early-break path, every fast scan leaks
+  // one fd. for-await completion path also gets a finally-destroy as a belt-
+  // and-suspenders against partial-read errors.
+  const stream = createReadStream(filePath, { encoding: 'utf-8' });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
 
-  for await (const line of rl) {
-    if (!line) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    meta.messageCount++;
-    if (typeof parsed !== 'object' || parsed === null) continue;
-    const o = parsed as Record<string, unknown>;
+  try {
+    for await (const line of rl) {
+      if (!line) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      meta.messageCount++;
+      if (typeof parsed !== 'object' || parsed === null) continue;
+      const o = parsed as Record<string, unknown>;
 
-    if (meta.cwd === null && typeof o.cwd === 'string') {
-      meta.cwd = o.cwd;
-    }
+      if (meta.cwd === null && typeof o.cwd === 'string') {
+        meta.cwd = o.cwd;
+      }
 
-    const ts = extractTimestamp(o);
-    if (ts !== null) {
-      if (meta.firstMessageAt === null) meta.firstMessageAt = ts;
-      meta.lastMessageAt = ts;
-    }
+      const ts = extractTimestamp(o);
+      if (ts !== null) {
+        if (meta.firstMessageAt === null) meta.firstMessageAt = ts;
+        meta.lastMessageAt = ts;
+      }
 
-    if (meta.firstUserPreview === null && isUserMessage(o)) {
-      const text = extractUserText(o);
-      if (text !== null) meta.firstUserPreview = text;
-    }
+      if (meta.firstUserPreview === null && isUserMessage(o)) {
+        const text = extractUserText(o);
+        if (text !== null) meta.firstUserPreview = text;
+      }
 
-    if (opts.fast && meta.cwd !== null && meta.firstUserPreview !== null && meta.firstMessageAt !== null) {
-      // close the read stream so the for-await loop ends without scanning
-      // the rest of the file
-      rl.close();
-      break;
+      if (opts.fast && meta.cwd !== null && meta.firstUserPreview !== null && meta.firstMessageAt !== null) {
+        rl.close();
+        break;
+      }
     }
+  } finally {
+    if (!stream.destroyed) stream.destroy();
   }
 
   return meta;
