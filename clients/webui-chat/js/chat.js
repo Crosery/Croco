@@ -253,18 +253,23 @@ export class ChatSession {
     }
     this.pullLastUsage();
     if (wasStreaming) {
-      try {
-        const messages = await this.client.call('project.transcript_structured', {
-          sessionId: this.instance.sessionId,
-        });
-        if (Array.isArray(messages)) {
-          this.view.renderTranscript(messages);
-          this.lastMessages = messages;
-        }
-      } catch { /* fall back to diff path below if jsonl read fails */ }
-    } else {
-      await this.applyTranscriptDiff();
+      // OLD behaviour was view.renderTranscript(messages) which calls
+      // view.clear() first — wipes every prior message DOM, then redraws
+      // from jsonl. But jsonl on the server is *behind* the live stream
+      // (cli writes after content_block_stop), and the new ws subscriber
+      // can't replay the stream events that landed before reconnect. So
+      // the user saw "model 输出到一半全部被清掉" — assistant in flight
+      // disappeared and didn't come back because (a) the stream events
+      // were dropped on the old socket, (b) the half-rendered DOM got
+      // wiped, (c) jsonl was missing the tail.
+      // Fix: drop only the streaming blocks (their content is unreliable),
+      // keep completed messages, then diff against jsonl which appends
+      // whatever the cli managed to flush. The user sees the partial
+      // assistant block disappear and reappear with whatever's on disk —
+      // far less jarring than the whole conversation blinking out.
+      this.view.dropStreamingBlocks();
     }
+    await this.applyTranscriptDiff();
     try {
       const info = await this.client.call('session.system_info', { instanceId: this.instance.id });
       if (info) {

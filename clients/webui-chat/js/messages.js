@@ -22,6 +22,18 @@ export class MessageView {
     this.streamBlocks.clear();
   }
 
+  // Surgical clear for mid-stream reconnect: remove only the still-streaming
+  // blocks (their content is partial and the new subscriber won't get the
+  // missed message_stop) while keeping every completed message + scroll
+  // position. After this, applyTranscriptDiff will append whatever the cli
+  // has flushed to jsonl as a clean replacement for the dropped partials.
+  dropStreamingBlocks() {
+    for (const blk of this.streamBlocks.values()) {
+      if (blk?.el?.isConnected) blk.el.remove();
+    }
+    this.streamBlocks.clear();
+  }
+
   showEmpty(text) {
     this.clear();
     const hint = document.createElement('div');
