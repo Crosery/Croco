@@ -530,10 +530,7 @@ export class ChatSession {
       if (!this.instance) return;
       try {
         await this.client.call('lock.heartbeat', { instanceId: this.instance.id });
-        if (this.lockLost) {
-          this.lockLost = false;
-          this.view.appendNotice('lock 已恢复');
-        }
+        if (this.lockLost) this.lockLost = false; // silent recovery — internal state, no UI noise
       } catch (e) {
         // server probably restarted (bootstrap clears the locks table on
         // start). try a silent reacquire before scaring the user.

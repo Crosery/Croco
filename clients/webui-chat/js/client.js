@@ -62,10 +62,16 @@ export class CcClient {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       if (!this.desired) return;
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
-      // Coming back to the foreground while ws is down: cancel any pending
-      // backoff timer and try immediately. Reset attempt counter so we don't
-      // inherit a 30s window from a long suspension.
+      // Android WebView 在后台被系统冻结时, 底层 TCP 可能已经被运营商或系统
+      // 静默回收, 但 WebSocket.readyState 可能仍报 OPEN 一段时间. 用户回前台
+      // 时 transcript.changed 等事件不再到达, 表面看起来连着但其实已断.
+      // 修法: 不信任 readyState, 主动 close 触发 onclose -> scheduleReconnect.
+      // 真没断的话只是多一次秒级重连, 比"以为连着但其实没收事件"好得多.
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        try { this.ws.close(4000, 'visibility-resume'); } catch { /* ignore */ }
+        return; // onclose 会 scheduleReconnect, 这里不重复发起
+      }
+      // Already disconnected or connecting: cancel pending backoff timer + try immediately.
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
