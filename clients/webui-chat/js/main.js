@@ -231,6 +231,25 @@ client.onNotification((method) => {
   if (method === 'stream.complete') sidebar.refreshAll(true);
 });
 
+// 本地终端跑 `claude` 起新会话时, cc-server 不会广播 session.lifecycle (那只
+// 给自家 spawn 的 instance 用), 但 jsonl-watcher 会因为新 jsonl 文件出现广播
+// transcript.changed. 检测到一个 sidebar cachedSessions 里没有的 sessionId 就
+// 触发 refreshAll, 这样在 webui 上新会话能自动出现而不需要手动刷新.
+// 已知 sessionId 的 transcript.changed 不在这里处理 (chat.js 内部有 diff 路径
+// 负责更新当前会话的内容). 3s throttle 防止短时间多次写入触发多次 RPC.
+let lastUnknownSidRefreshAt = 0;
+client.onNotification((method, params) => {
+  if (method !== 'transcript.changed') return;
+  const sid = params?.sessionId;
+  if (!sid) return;
+  const known = (sidebar.cachedSessions || []).some((s) => s.sessionId === sid);
+  if (known) return;
+  const now = Date.now();
+  if (now - lastUnknownSidRefreshAt < 3000) return;
+  lastUnknownSidRefreshAt = now;
+  sidebar.refreshAll(true);
+});
+
 // Model selector: changing it actually swaps the running instance.
 // - no active instance: just remember the choice for next .create
 // - active instance: spawn a new one with the new model + resume the current
