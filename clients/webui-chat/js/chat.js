@@ -557,26 +557,48 @@ export class ChatSession {
   enableComposer() {
     this.composer.input.disabled = false;
     this.composer.send.disabled = false;
+    this.composer.send.classList.remove('is-interrupt');
+    this.composer.send.textContent = '发送';
     if (this.composer.cmdPickerBtn) this.composer.cmdPickerBtn.disabled = false;
     if (this.composer.skillPickerBtn) this.composer.skillPickerBtn.disabled = false;
     this.composer.input.focus();
   }
   disableComposer(reason) {
-    // 'busy'  : a turn is in flight, lock everything (input/send/pickers) to
-    //           prevent stacking turns or staging chips mid-stream.
+    // 'busy'  : a turn is in flight. Lock input + pickers to prevent stacking
+    //           turns / staging chips mid-stream, but keep the send button
+    //           clickable as an "interrupt" toggle (handler in main.js checks
+    //           chat.busy and routes to chat.interrupt() instead of submit()).
     // (other) : no instance / detached / dead — keep input + send + pickers
     //           enabled so the empty-state quick-ask flow works and the
     //           picker fallback (globalSystemInfo) is still reachable.
     if (reason === 'busy') {
       this.composer.input.disabled = true;
-      this.composer.send.disabled = true;
       if (this.composer.cmdPickerBtn) this.composer.cmdPickerBtn.disabled = true;
       if (this.composer.skillPickerBtn) this.composer.skillPickerBtn.disabled = true;
+      this.composer.send.disabled = false;
+      this.composer.send.classList.add('is-interrupt');
+      this.composer.send.textContent = '中断';
     } else {
       this.composer.input.disabled = false;
       this.composer.send.disabled = false;
+      this.composer.send.classList.remove('is-interrupt');
+      this.composer.send.textContent = '发送';
       if (this.composer.cmdPickerBtn) this.composer.cmdPickerBtn.disabled = false;
       if (this.composer.skillPickerBtn) this.composer.skillPickerBtn.disabled = false;
+    }
+  }
+
+  // Send SIGINT 给 cli 子进程, 等价终端 ctrl+C, 让 claude 中断当前 turn 但进程
+  // 不退出. server 那边: 不 set killedByUser, 万一某些 cli 版本对 SIGINT 是 exit,
+  // bootstrap auto-resume 会拉新进程 + resume 同 sessionId. busy / disableComposer
+  // 状态由后续 stream.complete 或 lifecycle 事件自然 reset, 不在这里立即 reset.
+  async interrupt() {
+    if (!this.instance) return;
+    try {
+      await this.client.call('session.interrupt', { instanceId: this.instance.id });
+      this.view.appendNotice('已请求中断');
+    } catch (e) {
+      this.view.appendError('中断失败: ' + (e.message || JSON.stringify(e)));
     }
   }
 }

@@ -118,6 +118,11 @@ Manages CC instances (claude CLI child processes). State persisted in
 - data: `{}`
 - broadcasts: `session.lifecycle` with `status: 'dead'`, `reason: 'killed'`
 
+### `session.interrupt`
+- params: `{ instanceId: string }`
+- data: `{}`
+- 给 cli 子进程发 SIGINT, 等价终端 ctrl+C, 让 claude 中断当前 turn 但进程不退出. 不 set killedByUser, 万一某些 cli 版本对 SIGINT 是 exit, 走普通进程 exit 路径 + bootstrap auto-resume 同 sessionId 拉新进程. 错误: 4040 instance not running.
+
 ### `session.subscribe`
 - params: `{ instanceId: string, kind?: 'stream'|'metric'|'both' }` (default `'both'`)
 - data: `{}`

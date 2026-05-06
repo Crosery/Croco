@@ -339,12 +339,16 @@ dom.btnNew.addEventListener('click', async () => {
 
 dom.composerForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  submit();
+  // turn 进行中时同一个按钮变成 "中断" 按钮 (chat.disableComposer('busy') 加了
+  // is-interrupt class + 文字改成中断). 路由到 interrupt 而不是再发一次.
+  if (chat.busy) chat.interrupt();
+  else submit();
 });
 dom.input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    submit();
+    if (chat.busy) chat.interrupt();
+    else submit();
     return;
   }
   // Backspace at the very start of an empty selection deletes the last chip.

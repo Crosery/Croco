@@ -147,6 +147,19 @@ export class SessionManager {
     state.process.kill('SIGTERM');
   }
 
+  // 给 cli 子进程发 SIGINT, 等价于在终端按 ctrl+C: 让 claude 中断当前 turn 但
+  // 进程不退出, 下一条 stdin user message 仍会被处理. 不 set killedByUser, 这
+  // 不是用户想 kill 整个 instance. 如果某些 cli 版本对 SIGINT 行为是 exit, 会
+  // 落到普通 process exit 路径, bootstrap 的 auto-resume 会拉起新进程 + resume
+  // 同 sessionId, 用户感觉是中断之后等一下能继续.
+  interrupt(instanceId: string): void {
+    const state = this.instances.get(instanceId);
+    if (!state || state.status !== 'active') {
+      throw new Error(`instance not running: ${instanceId}`);
+    }
+    state.process.kill('SIGINT');
+  }
+
   subscribe(clientId: string, instanceId: string, kind: 'stream' | 'metric' | 'both'): void {
     this.opts.db
       .prepare('INSERT OR REPLACE INTO subscriptions (client_id, instance_id, kind) VALUES (?, ?, ?)')

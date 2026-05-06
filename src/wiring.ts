@@ -144,6 +144,12 @@ export function wireRoutes(deps: Deps): void {
     sessionManager.kill(instanceId);
     return rpcOk({});
   });
+  router.register('session.interrupt', (params) => {
+    const p = (params ?? {}) as { instanceId: unknown };
+    const instanceId = requireString(p.instanceId, 'instanceId');
+    sessionManager.interrupt(instanceId);
+    return rpcOk({});
+  });
   router.register('session.subscribe', (params, ctx) => {
     const p = (params ?? {}) as { instanceId: unknown; kind?: 'stream' | 'metric' | 'both' };
     const instanceId = requireString(p.instanceId, 'instanceId');

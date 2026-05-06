@@ -1454,6 +1454,13 @@ details.msg.tool .tool-result-body {
   border-color: var(--border-2);
   cursor: not-allowed;
 }
+.composer button[type=submit].is-interrupt {
+  background: #d94e4e;
+  border-color: color-mix(in oklab, #d94e4e, white 10%);
+}
+.composer button[type=submit].is-interrupt:hover:not(:disabled) {
+  background: #c43d3d;
+}
 
 /* ===================== focus ===================== */
 :focus { outline: none; }
