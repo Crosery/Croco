@@ -127,6 +127,12 @@ Manages CC instances (claude CLI child processes). State persisted in
 
 per-turn lock: `session.send` 进入时 server 把 `currentTurnClientId` 设成 caller. cli 发出 `result` (turn 结束) 或进程退出时清掉. 其他 client 在此期间调 `session.send` 收到 RPC error 4030 'turn in progress'. 多端浏览不抢锁 (subscribe / transcript_structured 等只读 RPC 无锁), 只在真 send 时排队. `lock.acquire / release / heartbeat` 老 RPC 保留但 session.send 不再消费.
 
+`InstanceMeta.inTurn: boolean` 字段映射 `currentTurnClientId != null`, 客户端 attach 时据此决定是否进 busy 状态.
+
+## Broadcast: session.turn
+
+`{ instanceId, status: 'busy' | 'idle', clientId: string | null }` — turn 翻转时所有订阅者收到. busy 时 clientId 是触发 turn 的 caller (用于本端区分自己 vs 别人), idle 时 clientId=null. claim 在 `session.send` 进入即广播, release 在 cli 'result' 或进程 exit 时. 客户端用法: chat 用来同步发送/中断按钮, sidebar 用来切 conv-item 的 live 圆点.
+
 ### `session.subscribe`
 - params: `{ instanceId: string, kind?: 'stream'|'metric'|'both' }` (default `'both'`)
 - data: `{}`

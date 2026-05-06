@@ -87,6 +87,8 @@ export class SessionManager {
       status: r.status,
       createdAt: r.created_at,
       lastActiveAt: r.last_active_at,
+      // dead instance 不在 this.instances Map 里, 默认 inTurn=false
+      inTurn: this.instances.get(r.id)?.currentTurnClientId != null,
     }));
   }
 
@@ -133,6 +135,10 @@ export class SessionManager {
     return this.toMeta(state);
   }
 
+  inTurn(instanceId: string): boolean {
+    return this.instances.get(instanceId)?.currentTurnClientId != null;
+  }
+
   send(clientId: string, instanceId: string, content: string | unknown[]): void {
     const state = this.instances.get(instanceId);
     if (!state || state.status !== 'active') {
@@ -146,7 +152,9 @@ export class SessionManager {
     if (state.currentTurnClientId && state.currentTurnClientId !== clientId) {
       throw new Error('turn in progress: another client is using this session');
     }
+    const wasIdle = state.currentTurnClientId == null;
     state.currentTurnClientId = clientId;
+    if (wasIdle) this.broadcastTurn(instanceId, 'busy', clientId);
     state.process.send(content);
     state.lastActiveAt = Date.now();
     this.opts.db
@@ -264,9 +272,11 @@ export class SessionManager {
     //     emitted at the start of every turn — clients should cache once)
     // Forward as stream.complete:
     //   - result (turn-end, with usage/cost/duration)
-    // 'result' = turn end. 清 per-turn lock 让其他 client 的 send 能跑.
-    if (msg.type === 'result') {
+    // 'result' = turn end. 清 per-turn lock 让其他 client 的 send 能跑, 同时
+    // broadcast session.turn idle 让所有 client 切回 idle 状态.
+    if (msg.type === 'result' && state.currentTurnClientId != null) {
       state.currentTurnClientId = null;
+      this.broadcastTurn(state.id, 'idle');
     }
 
     let method: string | null = null;
@@ -285,7 +295,10 @@ export class SessionManager {
   private handleExit(state: InstanceState, info: SdkExit): void {
     log.info('process exit', { id: state.id, code: info.code, signal: info.signal, killedByUser: state.killedByUser });
     // 进程死亡释放 turn lock, 否则没活着的 cli 还占着 turn 让所有 client 都被拒
-    state.currentTurnClientId = null;
+    if (state.currentTurnClientId != null) {
+      state.currentTurnClientId = null;
+      this.broadcastTurn(state.id, 'idle');
+    }
 
     if (this.shuttingDown) {
       log.debug('ignoring exit during shutdown', { id: state.id });
@@ -366,6 +379,17 @@ export class SessionManager {
       status: state.status,
       createdAt: state.createdAt,
       lastActiveAt: state.lastActiveAt,
+      inTurn: state.currentTurnClientId != null,
     };
+  }
+
+  // turn 状态翻转时 broadcast 给所有订阅者. 多端 client 据此实时切换中断按钮 /
+  // sidebar 动效. claim 时 sender clientId 也带上让发起端区分自己 vs 别人.
+  private broadcastTurn(instanceId: string, status: 'busy' | 'idle', clientId?: string | null): void {
+    this.opts.broadcast({
+      jsonrpc: '2.0',
+      method: 'session.turn',
+      params: { instanceId, status, clientId: clientId ?? null },
+    });
   }
 }

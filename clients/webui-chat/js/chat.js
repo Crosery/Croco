@@ -49,6 +49,7 @@ export class ChatSession {
       if (method === 'stream.delta') this.onDelta(params);
       else if (method === 'stream.complete') this.onComplete(params);
       else if (method === 'session.lifecycle') this.onLifecycle(params);
+      else if (method === 'session.turn') this.onTurn(params);
     });
   }
 
@@ -148,7 +149,10 @@ export class ChatSession {
 
     this.instance = instance;
     this.systemInfo = null;
-    this.busy = false;
+    // server 报这个 instance 在 turn 中 (远程或自己之前 send 还没结束) → 直接
+    // 进 busy 状态: 锁 input + 把发送按钮显示成 中断, 用户切回会话能立即看到
+    // 进度并能点中断; 等 stream.complete 自然 reset busy.
+    this.busy = !!instance.inTurn;
     this.lockLost = false;
     this.applyHeader(instance);
 
@@ -222,8 +226,35 @@ export class ChatSession {
       if (this.onSystemInfo) this.onSystemInfo(this.systemInfo);
     }
 
-    this.enableComposer();
+    if (this.busy) {
+      this.disableComposer('busy');
+      this.view.beginTurnStatus('远程进行中');
+    } else {
+      this.enableComposer();
+    }
     if (this.onAttach) this.onAttach(instance);
+  }
+
+  // server broadcast 'session.turn' status busy/idle 时同步本地 UI. 别的 client
+  // 在同一 instance 上 send -> 本端立即切 busy + 显示中断 / 远程进行中; 它那边
+  // turn 结束 -> 本端切回 idle.
+  onTurn(params) {
+    if (!this.instance || params?.instanceId !== this.instance.id) return;
+    if (params.status === 'busy') {
+      if (this.busy) return; // 自己刚 send 过, sendMessage 已经 set busy 了
+      this.busy = true;
+      this.disableComposer('busy');
+      this.view.beginTurnStatus('远程进行中');
+    } else if (params.status === 'idle') {
+      // 不主动 reset busy: 自己 turn 结束走 stream.complete (onComplete reset),
+      // 远程 turn 结束自己也 onComplete 收到 (订阅 stream). 但万一收不到 result
+      // 只收到 turn idle (比如订阅时机错过), 这里兜底.
+      if (this.busy) {
+        this.busy = false;
+        this.view.endTurnStatus(null);
+        this.enableComposer();
+      }
+    }
   }
 
   applyHeader(instance) {

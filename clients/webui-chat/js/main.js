@@ -241,11 +241,16 @@ client.onStatus((s) => {
   lastConnStatus = s;
 });
 
-client.onNotification((method) => {
+client.onNotification((method, params) => {
   if (method === 'session.lifecycle') sidebar.refreshAll(false);
   // a turn just finished: jsonl now has a firstUserPreview for the new
   // sessionId; force-refresh history cache so li can show preview
   if (method === 'stream.complete') sidebar.refreshAll(true);
+  // server broadcast 'session.turn' busy/idle: sidebar 该会话条目 toggle
+  // in-turn class, CSS 控制 live 圆点动画. 不依赖整体 refreshAll, 实时.
+  if (method === 'session.turn') {
+    sidebar.publishTurnState(params?.instanceId, params?.status === 'busy');
+  }
 });
 
 // 本地终端跑 `claude` 起新会话时, cc-server 不会广播 session.lifecycle (那只

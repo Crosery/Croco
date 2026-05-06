@@ -7,6 +7,10 @@ export interface InstanceMeta {
   status: 'active' | 'dead' | 'superseded';
   createdAt: number;
   lastActiveAt: number;
+  // true = 当前有 turn 在 cli 这边 stream 中. server 维护 (per-turn lock 模型),
+  // attach 时 client 用此值同步 chat.busy 让中断按钮立即出现, sidebar 也据此
+  // 显示 live 动效. 与 currentTurnClientId 不同的是这是 boolean 不带身份.
+  inTurn?: boolean;
 }
 
 export interface CreateInstanceOpts {

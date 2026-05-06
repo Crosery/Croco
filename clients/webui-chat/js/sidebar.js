@@ -77,6 +77,23 @@ export class Sidebar {
     this.renderHistory();
   }
   async refreshInstances() { await this.refreshAll(false); }
+
+  // server 广播 session.turn busy/idle 时调这个方法实时切换 sidebar 该会话条目
+  // 的 live 状态. 不重 RPC, 直接改 DOM class. cachedSessions 上的 instance.inTurn
+  // 同步更新, 避免下次重渲染又复原.
+  publishTurnState(instanceId, busy) {
+    if (!instanceId) return;
+    if (this.cachedSessions) {
+      for (const s of this.cachedSessions) {
+        if (s.instance && s.instance.id === instanceId) {
+          s.instance.inTurn = !!busy;
+        }
+      }
+    }
+    if (!this.listEl) return;
+    const items = this.listEl.querySelectorAll(`.conv-item[data-instance-id="${instanceId}"]`);
+    items.forEach((el) => el.classList.toggle('in-turn', !!busy));
+  }
   async refreshHistory(force = false) { await this.refreshAll(force); }
 
   renderHistory() {
@@ -284,6 +301,13 @@ export class Sidebar {
       (this.activeInstanceId && this.activeInstanceId === entry.instanceId) ||
       (this.activeSessionId && this.activeSessionId === entry.sessionId);
     if (isActive) li.classList.add('active');
+    if (entry.instance?.inTurn) li.classList.add('in-turn');
+
+    // 左侧 live 指示器: 始终在 DOM 里, CSS 看 li.in-turn 决定是否显示 + 动画.
+    // 实时更新由 publishTurnState(instanceId, busy) 改 li.classList toggle.
+    const dot = document.createElement('span');
+    dot.className = 'turn-dot';
+    li.appendChild(dot);
 
     const name = document.createElement('span');
     name.className = 'name';

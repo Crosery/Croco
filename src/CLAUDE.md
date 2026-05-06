@@ -158,6 +158,7 @@ static = "auto"   # "auto" → host clients/{webui-chat,console}; "off" → pure
 - **decode.ts strict-mode warning**: pre-existing typecheck warning at `decode.ts:95` (`parts[i]` strict-mode union). Unrelated to ongoing work; ignore unless touching decode.
 - **`session.interrupt` 用 SIGINT 不 set killedByUser**: `manager.interrupt(id)` 给 cli 子进程发 SIGINT, 等价终端 ctrl+C, 让 claude 中断当前 turn 但进程不退出. 区别于 `manager.kill` 用 SIGTERM + `killedByUser=true` 阻止 auto-resume; interrupt 不动 killedByUser, 万一某些 cli 版本对 SIGINT 仍 exit, bootstrap auto-resume 会用同 sessionId 拉新进程, 用户感觉是中断后等一下能继续. 错误抛 'instance not running' 当 instance.status !== 'active'.
 - **per-turn lock 模型**: `InstanceState.currentTurnClientId` 在 `manager.send(clientId, ...)` 时 set, `handleMessage` 收到 `msg.type === 'result'` (turn 结束) 或 `handleExit` 时清. 其他 clientId 在此期间 send 抛 'turn in progress'. wiring 把这个错误映射到 RPC 4030. 替代了早期 attach-time `lock.acquire` + 30s TTL + heartbeat 模型: 多端浏览不抢锁, 只在 send 时争 turn. 老的 `lock.*` RPC (acquire/release/heartbeat) 保留但 session.send 不再消费它们的 owner. 优势: 长 turn 不需要 client 心跳维持锁, 多端默认能看 stream.delta, send 失败语义清晰 ('turn in progress' vs 老的模糊 'must hold lock').
+- **`session.turn` 广播 + `InstanceMeta.inTurn`**: turn 翻转时 manager 广播 `session.turn { instanceId, status: 'busy'|'idle', clientId }`. busy 在 `manager.send` 状态从 idle 转为 busy 时发, idle 在 `handleMessage 'result'` 或 `handleExit` 时发. `InstanceMeta.inTurn` 映射 `currentTurnClientId != null`, 让 client attach 时不需要等下一个事件就能同步 UI 状态 (中断按钮 / sidebar live 圆点).
 
 ## Recent state (2026-05)
 
