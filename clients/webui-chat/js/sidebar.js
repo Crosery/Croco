@@ -81,20 +81,29 @@ export class Sidebar {
   // server 广播 session.turn busy/idle 时调这个方法实时切换 sidebar 该会话条目
   // 的 live 状态. 不重 RPC, 直接改 DOM class. cachedSessions 上的 instance.inTurn
   // 同步更新, 避免下次重渲染又复原.
-  publishTurnState(instanceId, busy) {
+  // busy=true + mine=true  -> in-turn (绿, 自己占用)
+  // busy=true + mine=false -> in-turn-other (黄, 别的 client / 本地 cli 占用)
+  // busy=false             -> 两个 class 都清
+  publishTurnState(instanceId, busy, mine) {
     if (!instanceId) return;
     // 必须改 cachedInstances 而不是 cachedSessions: renderHistory 里 entry.instance
-    // 是从 cachedInstances 取的 (line ~109 liveBySession), saved sessions 上根本
-    // 没 instance 字段. 改错地方导致 setActive 触发的 renderHistory 用旧 inTurn
-    // 值生成 entry, sidebar dot 一切走就没了.
+    // 是从 cachedInstances 取的 (liveBySession), saved sessions 上根本没 instance
+    // 字段. 改错地方导致 setActive 触发的 renderHistory 用旧 inTurn 重生成 entry,
+    // sidebar dot 一切走就没了.
     if (this.cachedInstances) {
       for (const inst of this.cachedInstances) {
-        if (inst.id === instanceId) inst.inTurn = !!busy;
+        if (inst.id === instanceId) {
+          inst.inTurn = !!busy;
+          inst.inTurnByMine = !!busy && !!mine;
+        }
       }
     }
     if (!this.listEl) return;
     const items = this.listEl.querySelectorAll(`.conv-item[data-instance-id="${instanceId}"]`);
-    items.forEach((el) => el.classList.toggle('in-turn', !!busy));
+    items.forEach((el) => {
+      el.classList.toggle('in-turn', !!busy && !!mine);
+      el.classList.toggle('in-turn-other', !!busy && !mine);
+    });
   }
   async refreshHistory(force = false) { await this.refreshAll(force); }
 
@@ -303,10 +312,14 @@ export class Sidebar {
       (this.activeInstanceId && this.activeInstanceId === entry.instanceId) ||
       (this.activeSessionId && this.activeSessionId === entry.sessionId);
     if (isActive) li.classList.add('active');
-    if (entry.instance?.inTurn) li.classList.add('in-turn');
+    if (entry.instance?.inTurn) {
+      // 自己 send 的 turn (inTurnByMine) -> 绿; 别人占用 -> 黄
+      // session.list 返回的 inTurn 不区分谁占用, attach 进入瞬间默认按 "别人"
+      // 处理 (黄), 真自己刚 send 走 publishTurnState 路径会立即转绿.
+      li.classList.add(entry.instance.inTurnByMine ? 'in-turn' : 'in-turn-other');
+    }
 
-    // 左侧 live 指示器: 始终在 DOM 里, CSS 看 li.in-turn 决定是否显示 + 动画.
-    // 实时更新由 publishTurnState(instanceId, busy) 改 li.classList toggle.
+    // 左侧状态指示器: 始终在 DOM 里, CSS 看 li.in-turn / li.in-turn-other 决定颜色 + 动画.
     const dot = document.createElement('span');
     dot.className = 'turn-dot';
     li.appendChild(dot);

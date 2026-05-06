@@ -247,9 +247,12 @@ client.onNotification((method, params) => {
   // sessionId; force-refresh history cache so li can show preview
   if (method === 'stream.complete') sidebar.refreshAll(true);
   // server broadcast 'session.turn' busy/idle: sidebar 该会话条目 toggle
-  // in-turn class, CSS 控制 live 圆点动画. 不依赖整体 refreshAll, 实时.
+  // in-turn / in-turn-other class. busy 时比对 params.clientId === 自己 clientId
+  // 决定颜色: 自己绿 (live), 别人 (其他设备 / 本地 cli) 黄 (被占用).
   if (method === 'session.turn') {
-    sidebar.publishTurnState(params?.instanceId, params?.status === 'busy');
+    const busy = params?.status === 'busy';
+    const mine = busy && params?.clientId && params.clientId === client.clientId;
+    sidebar.publishTurnState(params?.instanceId, busy, !!mine);
   }
 });
 
