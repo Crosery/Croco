@@ -156,6 +156,7 @@ static = "auto"   # "auto" → host clients/{webui-chat,console}; "off" → pure
 - **stale latestSystemInit on restart**: `globalSystemInit` and per-instance init caches are in-memory only. After cc-server restart, the picker UI's RPC fallback path serves filesystem-enumerated commands+skills (`enumerateFromFilesystem`); accurate per-cwd plugin commands fill in once any instance attaches.
 - **lock sweeper**: only `expires_at <= now` rows are deleted by the sweeper. `releaseAllForClient` (called on grace-timer expiration) is what actually frees locks held by gone clients.
 - **decode.ts strict-mode warning**: pre-existing typecheck warning at `decode.ts:95` (`parts[i]` strict-mode union). Unrelated to ongoing work; ignore unless touching decode.
+- **`session.interrupt` 用 SIGINT 不 set killedByUser**: `manager.interrupt(id)` 给 cli 子进程发 SIGINT, 等价终端 ctrl+C, 让 claude 中断当前 turn 但进程不退出. 区别于 `manager.kill` 用 SIGTERM + `killedByUser=true` 阻止 auto-resume; interrupt 不动 killedByUser, 万一某些 cli 版本对 SIGINT 仍 exit, bootstrap auto-resume 会用同 sessionId 拉新进程, 用户感觉是中断后等一下能继续. 错误抛 'instance not running' 当 instance.status !== 'active'.
 
 ## Recent state (2026-05)
 
