@@ -159,6 +159,11 @@ export class ChatSession {
     // 进 busy 状态: 锁 input + 把发送按钮显示成 中断, 用户切回会话能立即看到
     // 进度并能点中断; 等 stream.complete 自然 reset busy.
     this.busy = !!instance.inTurn;
+    // 比对 currentTurnClientId 判定是不是自己发的 turn (切走再切回同一会话时
+    // 区分 "等待响应" vs "远程进行中"). undefined / null / 不等都视为远程.
+    this.busyByMine = !!instance.inTurn
+      && !!instance.currentTurnClientId
+      && instance.currentTurnClientId === this.client.clientId;
     this.lockLost = false;
     this.applyHeader(instance);
 
@@ -234,7 +239,7 @@ export class ChatSession {
 
     if (this.busy) {
       this.disableComposer('busy');
-      this.view.beginTurnStatus('远程进行中');
+      this.view.beginTurnStatus(this.busyByMine ? '等待响应' : '远程进行中');
     } else {
       this.enableComposer();
     }
@@ -253,16 +258,24 @@ export class ChatSession {
       // 来时收不到 stream.delta 只能靠 jsonl-watcher 慢路径. server 端 subscribe
       // 用 INSERT OR REPLACE 是幂等的, 重复调没副作用.
       this.client.call('session.subscribe', { instanceId: this.instance.id, kind: 'both' }).catch(() => {});
-      if (this.busy) return; // 自己刚 send 过, sendMessage 已经 set busy 了
+      const mine = params.clientId && params.clientId === this.client.clientId;
+      if (this.busy) {
+        // 自己刚 send 过 / 已经在 busy, 但更新 byMine + status pill 文案保持一致
+        this.busyByMine = !!mine;
+        this.view.beginTurnStatus(mine ? '等待响应' : '远程进行中');
+        return;
+      }
       this.busy = true;
+      this.busyByMine = !!mine;
       this.disableComposer('busy');
-      this.view.beginTurnStatus('远程进行中');
+      this.view.beginTurnStatus(mine ? '等待响应' : '远程进行中');
     } else if (params.status === 'idle') {
       // 不主动 reset busy: 自己 turn 结束走 stream.complete (onComplete reset),
       // 远程 turn 结束自己也 onComplete 收到 (订阅 stream). 但万一收不到 result
       // 只收到 turn idle (比如订阅时机错过), 这里兜底.
       if (this.busy) {
         this.busy = false;
+        this.busyByMine = false;
         this.view.endTurnStatus(null);
         this.enableComposer();
       }

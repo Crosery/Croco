@@ -78,18 +78,22 @@ export class SessionManager {
       created_at: number;
       last_active_at: number;
     }>;
-    return rows.map((r) => ({
-      id: r.id,
-      sessionId: r.session_id,
-      cwd: r.cwd,
-      model: r.model,
-      pid: r.pid,
-      status: r.status,
-      createdAt: r.created_at,
-      lastActiveAt: r.last_active_at,
-      // dead instance 不在 this.instances Map 里, 默认 inTurn=false
-      inTurn: this.instances.get(r.id)?.currentTurnClientId != null,
-    }));
+    return rows.map((r) => {
+      const liveState = this.instances.get(r.id);
+      return {
+        id: r.id,
+        sessionId: r.session_id,
+        cwd: r.cwd,
+        model: r.model,
+        pid: r.pid,
+        status: r.status,
+        createdAt: r.created_at,
+        lastActiveAt: r.last_active_at,
+        // dead instance 不在 this.instances Map 里, 默认 inTurn=false
+        inTurn: liveState?.currentTurnClientId != null,
+        currentTurnClientId: liveState?.currentTurnClientId ?? null,
+      };
+    });
   }
 
   async create(opts: CreateInstanceOpts): Promise<InstanceMeta> {
@@ -380,6 +384,7 @@ export class SessionManager {
       createdAt: state.createdAt,
       lastActiveAt: state.lastActiveAt,
       inTurn: state.currentTurnClientId != null,
+      currentTurnClientId: state.currentTurnClientId,
     };
   }
 
