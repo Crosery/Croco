@@ -59,7 +59,13 @@ export class ChatSession {
   onTranscriptChanged(params) {
     if (!this.instance?.sessionId) return;
     if (params?.sessionId !== this.instance.sessionId) return;
-    if (this.busy) return;
+    // 之前: if (this.busy) return; - 远程 busy 也被跳过, 看不到 jsonl 已写入的
+    // 内容只能等 stream.delta. 但 stream.delta 偶发收不到 (订阅丢失) 时这条
+    // jsonl-watcher 慢路径就是唯一同步通道, 不能 short-circuit.
+    // 改成只在自己正在渲染 streamBlock 时跳过 (避免 jsonl repaint 覆盖 partial).
+    // 远程 turn 没自己 send 过, streamBlocks 由 broadcast 收到的 delta 填; 也算
+    // 自己渲染中, 也要跳过避免双重 render. busy 字段不再参与判断.
+    if (this.view.streamBlocks.size > 0) return;
     this.reloadTranscript();
   }
 
@@ -241,6 +247,12 @@ export class ChatSession {
   onTurn(params) {
     if (!this.instance || params?.instanceId !== this.instance.id) return;
     if (params.status === 'busy') {
+      // 防御性 re-subscribe: cc-server bootstrap 时 DELETE FROM subscriptions
+      // 清表, 本来 reattach 路径会重新调 session.subscribe, 但偶发 race
+      // (visibility hook 没触发 / onclose 漏掉) 这个 client 没补上, 远程 turn
+      // 来时收不到 stream.delta 只能靠 jsonl-watcher 慢路径. server 端 subscribe
+      // 用 INSERT OR REPLACE 是幂等的, 重复调没副作用.
+      this.client.call('session.subscribe', { instanceId: this.instance.id, kind: 'both' }).catch(() => {});
       if (this.busy) return; // 自己刚 send 过, sendMessage 已经 set busy 了
       this.busy = true;
       this.disableComposer('busy');
