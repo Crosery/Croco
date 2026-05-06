@@ -169,18 +169,14 @@ export class ChatSession {
       this.view.showEmpty('载入中...');
     }
 
-    // 全部并行 fire — 互不依赖. lock 失败决定是否 enableComposer; 其他 fire-and-forget.
+    // 全部并行 fire — 互不依赖.
     // transcript 优先用 cacheKey (真实 sessionId) 而非 instance.sessionId (可能 placeholder),
     // 否则 RPC 拿 placeholder 会读不到 jsonl.
+    // 不再 attach-time acquire lock: server 改成 per-turn lock 模型, 多端浏览
+    // 不抢锁, 只在 send 时 server 检查 currentTurnClientId. attach 直接 enable composer.
     const transcriptSid = cacheKey;
     const transcriptP = this.client.call('project.transcript_structured', { sessionId: transcriptSid })
       .catch(() => null);
-    const lockP = this.client.call('lock.acquire', { instanceId: instance.id })
-      .then(() => { this.startHeartbeat(); return true; })
-      .catch((e) => {
-        console.warn('lock acquire failed (silent):', e?.message || e);
-        return false;
-      });
     const subscribeP = this.client.call('session.subscribe', { instanceId: instance.id, kind: 'both' })
       .catch((e) => console.warn('subscribe failed:', e?.message || e));
     const systemInfoP = this.client.call('session.system_info', { instanceId: instance.id })
@@ -226,8 +222,7 @@ export class ChatSession {
       if (this.onSystemInfo) this.onSystemInfo(this.systemInfo);
     }
 
-    const lockOk = await lockP;
-    if (lockOk) this.enableComposer();
+    this.enableComposer();
     if (this.onAttach) this.onAttach(instance);
   }
 
@@ -263,7 +258,7 @@ export class ChatSession {
       this.transcriptCache.set(this.instance.sessionId, this.lastMessages);
     }
     try { await this.client.call('session.unsubscribe', { instanceId: this.instance.id }); } catch {}
-    try { await this.client.call('lock.release', { instanceId: this.instance.id }); } catch {}
+    // detach 不再 release lock: per-turn 模型下 lock 由 server 在 turn 结束 / 进程退出时自动清, client 无 lock 状态可释放.
     this.instance = null;
     this.disableComposer();
   }
@@ -291,14 +286,7 @@ export class ChatSession {
     this.busy = false;
     this.view.endTurnStatus(null);
 
-    let lockOk = false;
-    try {
-      await this.client.call('lock.acquire', { instanceId: this.instance.id });
-      this.startHeartbeat();
-      lockOk = true;
-    } catch (e) {
-      console.warn('reattach lock acquire failed:', e?.message || e);
-    }
+    // 不再 reattach 时 acquire lock: per-turn 模型下不需要持锁. 只重订阅 stream 事件.
     try {
       await this.client.call('session.subscribe', { instanceId: this.instance.id, kind: 'both' });
     } catch (e) {
@@ -336,7 +324,7 @@ export class ChatSession {
         if (this.onSystemInfo) this.onSystemInfo(this.systemInfo);
       }
     } catch { /* keep previous systemInfo */ }
-    if (lockOk) this.enableComposer();
+    this.enableComposer();
   }
 
   async sendMessage(text) {
@@ -348,29 +336,16 @@ export class ChatSession {
     try {
       await this.client.call('session.send', { instanceId: this.instance.id, content: text });
     } catch (e) {
-      // RPC 4030 = "must hold lock to send". Common races: (a) heartbeat
-      // missed and TTL swept while idle, (b) cc-server restart cleared the
-      // locks table, (c) another client took the lock. Try lock.acquire +
-      // resend once before surfacing — if (a)/(b), acquire by same clientId
-      // succeeds idempotently and the user never sees an error; if (c) the
-      // acquire itself raises and we report the conflict.
-      const looksLikeLock = e?.code === 4030 || /must hold lock|holds the lock/i.test(e?.message || '');
-      if (looksLikeLock) {
-        try {
-          await this.client.call('lock.acquire', { instanceId: this.instance.id });
-          this.lockLost = false;
-          await this.client.call('session.send', { instanceId: this.instance.id, content: text });
-          return;
-        } catch (e2) {
-          this.view.endTurnStatus(null);
-          this.view.appendError('send failed: 锁被其他客户端持有，等对方放手或换会话');
-          this.busy = false;
-          this.enableComposer();
-          return;
-        }
-      }
+      // RPC 4030 'turn in progress: another client is using this session' —
+      // per-turn lock 被另一个 client (其他设备 / 终端 cli ) 占着. 等对方
+      // turn 结束 server 那边的 currentTurnClientId 自动清, 用户再 send 即可.
       this.view.endTurnStatus(null);
-      this.view.appendError('send failed: ' + (e.message || JSON.stringify(e)));
+      const msg = e?.message || JSON.stringify(e);
+      if (e?.code === 4030 || /turn in progress/i.test(msg)) {
+        this.view.appendError('send failed: 另一处正在使用此会话, 等对方 turn 结束再发');
+      } else {
+        this.view.appendError('send failed: ' + msg);
+      }
       this.busy = false;
       this.enableComposer();
     }
@@ -523,36 +498,11 @@ export class ChatSession {
     }
   }
 
-  startHeartbeat() {
-    this.stopHeartbeat();
-    this.lockLost = false;
-    this.hbTimer = setInterval(async () => {
-      if (!this.instance) return;
-      try {
-        await this.client.call('lock.heartbeat', { instanceId: this.instance.id });
-        if (this.lockLost) this.lockLost = false; // silent recovery — internal state, no UI noise
-      } catch (e) {
-        // server probably restarted (bootstrap clears the locks table on
-        // start). try a silent reacquire before scaring the user.
-        try {
-          await this.client.call('lock.acquire', { instanceId: this.instance.id });
-          // success — keep going silently
-        } catch (e2) {
-          if (!this.lockLost) {
-            this.lockLost = true;
-            // Silent — same rationale as lock.acquire failure on attach.
-            // session.send will surface a 4030 if the user tries to send
-            // while the lock is held by another client.
-            console.warn('lock heartbeat + reacquire both failed (silent):', e2?.message || e2);
-          }
-        }
-      }
-    }, HEARTBEAT_MS);
-  }
-
-  stopHeartbeat() {
-    if (this.hbTimer) { clearInterval(this.hbTimer); this.hbTimer = null; }
-  }
+  // Heartbeat 留作 noop: per-turn lock 由 server 在 turn 结束 / 进程退出自动清,
+  // 不再需要 client 心跳维持. 方法保留是防止 detach 等老代码路径调用炸; 真要
+  // 删等几个 release 后 grep 没人引再清.
+  startHeartbeat() { /* per-turn lock 不需要客户端心跳 */ }
+  stopHeartbeat() { if (this.hbTimer) { clearInterval(this.hbTimer); this.hbTimer = null; } }
 
   enableComposer() {
     this.composer.input.disabled = false;

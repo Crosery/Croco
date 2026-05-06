@@ -123,6 +123,10 @@ Manages CC instances (claude CLI child processes). State persisted in
 - data: `{}`
 - 给 cli 子进程发 SIGINT, 等价终端 ctrl+C, 让 claude 中断当前 turn 但进程不退出. 不 set killedByUser, 万一某些 cli 版本对 SIGINT 是 exit, 走普通进程 exit 路径 + bootstrap auto-resume 同 sessionId 拉新进程. 错误: 4040 instance not running.
 
+## Lock 模型说明
+
+per-turn lock: `session.send` 进入时 server 把 `currentTurnClientId` 设成 caller. cli 发出 `result` (turn 结束) 或进程退出时清掉. 其他 client 在此期间调 `session.send` 收到 RPC error 4030 'turn in progress'. 多端浏览不抢锁 (subscribe / transcript_structured 等只读 RPC 无锁), 只在真 send 时排队. `lock.acquire / release / heartbeat` 老 RPC 保留但 session.send 不再消费.
+
 ### `session.subscribe`
 - params: `{ instanceId: string, kind?: 'stream'|'metric'|'both' }` (default `'both'`)
 - data: `{}`

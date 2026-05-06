@@ -29,6 +29,10 @@ interface InstanceState {
   createdAt: number;
   lastActiveAt: number;
   killedByUser: boolean;
+  // Per-turn 锁: 哪个 clientId 当前正在 turn 中. send 时 set, 'result' 事件
+  // (turn 结束) 或 process exit 时清. 其他 clientId 在此期间 send 会被拒.
+  // 多端浏览不抢锁 (没有 attach-time lock), 只在 send 时争 turn.
+  currentTurnClientId: string | null;
 }
 
 export class SessionManager {
@@ -109,6 +113,7 @@ export class SessionManager {
       createdAt: now,
       lastActiveAt: now,
       killedByUser: false,
+      currentTurnClientId: null,
     };
 
     this.instances.set(id, state);
@@ -128,11 +133,20 @@ export class SessionManager {
     return this.toMeta(state);
   }
 
-  send(instanceId: string, content: string | unknown[]): void {
+  send(clientId: string, instanceId: string, content: string | unknown[]): void {
     const state = this.instances.get(instanceId);
     if (!state || state.status !== 'active') {
       throw new Error(`instance not running: ${instanceId}`);
     }
+    // Per-turn lock: 同一 instance turn 中只能一个 client 推 stdin. 其他 client
+    // 浏览 stream 不受影响 (subscribe 不抢锁). turn 结束 (handleMessage 收到
+    // 'result') 或进程退出 (handleExit) 时自动清. 自己 (同 clientId) 重复 send
+    // 不冲突: 实际场景是 cli 一个 turn 内只接一条 user message, 但允许同 client
+    // 抢自己的 turn 防御性设计.
+    if (state.currentTurnClientId && state.currentTurnClientId !== clientId) {
+      throw new Error('turn in progress: another client is using this session');
+    }
+    state.currentTurnClientId = clientId;
     state.process.send(content);
     state.lastActiveAt = Date.now();
     this.opts.db
@@ -250,6 +264,11 @@ export class SessionManager {
     //     emitted at the start of every turn — clients should cache once)
     // Forward as stream.complete:
     //   - result (turn-end, with usage/cost/duration)
+    // 'result' = turn end. 清 per-turn lock 让其他 client 的 send 能跑.
+    if (msg.type === 'result') {
+      state.currentTurnClientId = null;
+    }
+
     let method: string | null = null;
     if (msg.type === 'assistant' || msg.type === 'user' || msg.type === 'stream_event' || msg.type === 'system') method = 'stream.delta';
     else if (msg.type === 'result') method = 'stream.complete';
@@ -265,6 +284,8 @@ export class SessionManager {
 
   private handleExit(state: InstanceState, info: SdkExit): void {
     log.info('process exit', { id: state.id, code: info.code, signal: info.signal, killedByUser: state.killedByUser });
+    // 进程死亡释放 turn lock, 否则没活着的 cli 还占着 turn 让所有 client 都被拒
+    state.currentTurnClientId = null;
 
     if (this.shuttingDown) {
       log.debug('ignoring exit during shutdown', { id: state.id });

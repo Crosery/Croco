@@ -131,11 +131,19 @@ export function wireRoutes(deps: Deps): void {
     if (typeof content !== 'string' && !Array.isArray(content)) {
       throw new RpcError(-32602, 'content must be a string or an array of content blocks');
     }
-    const owner = lockManager.getOwner(instanceId);
-    if (owner !== ctx.clientId) {
-      throw new RpcError(4030, 'must hold lock to send');
+    // Lock 模型从 attach-time 改为 per-turn (manager 内部维护 currentTurnClientId).
+    // 任何 attach 的 client 都能 send, 但同时只允许一个 client turn 进行中. turn
+    // 结束 (cli 'result' 事件) 自动释放, 不依赖 client heartbeat. 老的 lock.*
+    // RPC 保留为 noop / 兼容路径不再 gate session.send.
+    try {
+      sessionManager.send(ctx.clientId, instanceId, content);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.startsWith('turn in progress')) {
+        throw new RpcError(4030, msg);
+      }
+      throw e;
     }
-    sessionManager.send(instanceId, content);
     return rpcOk({});
   });
   router.register('session.kill', (params) => {
