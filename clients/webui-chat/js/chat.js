@@ -33,6 +33,11 @@ export class ChatSession {
     this.systemInfo = null;
     this.onSystemInfo = null; // optional callback when systemInfo first arrives
     this.onAttach = null;     // optional callback after a successful attach
+    // 内存 transcript cache, sessionId -> messages. attach 时如果命中 cache 立即渲染,
+    // 同时后台 fire transcript_structured RPC 走 diff 把新内容 append. 切回看过的
+    // 会话不再有 RTT 白屏. detach 时把当前 lastMessages 存进 cache, 是 attach 已经
+    // 渲染过的最新版本.
+    this.transcriptCache = new Map();
 
     client.onNotification((method, params) => {
       // transcript.changed is keyed by sessionId, not instanceId — fired by
@@ -124,21 +129,100 @@ export class ChatSession {
 
   async attach(instance) {
     await this.detach();
-    // refresh from session.list to pick up cli-assigned sessionId — the
-    // initial InstanceMeta from session.create has a placeholder until the
-    // child process emits the system:init event.
-    try {
-      const list = await this.client.call('session.list', { includeAll: true });
-      const fresh = list.find((i) => i.id === instance.id);
-      if (fresh) instance = fresh;
-    } catch { /* fall back to caller-provided instance */ }
+
+    // 只有 sessionId 还是 placeholder (=== id, cli system:init 未发) 时才 await
+    // session.list refresh; 其他情况 caller 一般已经从 list 拿过了, 直接 trust
+    // instance 字段并行启动其他 RPC, 减一个 RTT.
+    const needsRefresh = instance.sessionId === instance.id;
+    if (needsRefresh) {
+      try {
+        const list = await this.client.call('session.list', { includeAll: true });
+        const fresh = list.find((i) => i.id === instance.id);
+        if (fresh) instance = fresh;
+      } catch { /* fall back to caller-provided instance */ }
+    }
 
     this.instance = instance;
     this.systemInfo = null;
     this.busy = false;
     this.lockLost = false;
-    // initial header — title falls back to cwd until the transcript reveals
-    // the first user message; meta shows cwd-last-segment + short model + id
+    this.applyHeader(instance);
+
+    // cache hit 立即渲染 (无 RTT), miss 显示 "载入中..." 等 transcript RPC
+    const cached = this.transcriptCache.get(instance.sessionId);
+    let hadCachedRender = false;
+    if (cached && cached.length > 0) {
+      this.view.renderTranscript(cached);
+      this.lastMessages = cached;
+      const firstUser = cached.find((x) => x.role === 'user' && x.type === 'text');
+      if (firstUser?.content) this.headTitle.textContent = firstUser.content.slice(0, 60).trim();
+      hadCachedRender = true;
+    } else {
+      this.view.clear();
+      this.lastMessages = [];
+      this.view.showEmpty('载入中...');
+    }
+
+    // 全部并行 fire — 互不依赖. lock 失败决定是否 enableComposer; 其他 fire-and-forget.
+    const transcriptP = this.client.call('project.transcript_structured', { sessionId: instance.sessionId })
+      .catch(() => null);
+    const lockP = this.client.call('lock.acquire', { instanceId: instance.id })
+      .then(() => { this.startHeartbeat(); return true; })
+      .catch((e) => {
+        console.warn('lock acquire failed (silent):', e?.message || e);
+        return false;
+      });
+    const subscribeP = this.client.call('session.subscribe', { instanceId: instance.id, kind: 'both' })
+      .catch((e) => console.warn('subscribe failed:', e?.message || e));
+    const systemInfoP = this.client.call('session.system_info', { instanceId: instance.id })
+      .catch(() => null);
+    this.pullLastUsage();
+
+    const messages = await transcriptP;
+    if (messages && messages.length > 0) {
+      // diff vs 已经渲染的 cache: 严格前缀就 append 尾部, 否则全量重渲. 全新会话
+      // (cache miss) 直接 renderTranscript 替掉 "载入中" empty hint.
+      if (hadCachedRender && messages.length >= cached.length && this.isPrefix(cached, messages)) {
+        if (messages.length > cached.length) {
+          for (let i = cached.length; i < messages.length; i++) {
+            this.view.appendStructuredMessage(messages[i]);
+          }
+        }
+        // 工具结果可能 backfill 到旧 entries, 按位补
+        const toolResults = messages
+          .filter((m) => m.type === 'tool_use')
+          .map((m) => m.toolResultContent || '');
+        this.view.backfillToolResults(toolResults);
+      } else {
+        this.view.renderTranscript(messages);
+        const firstUser = messages.find((x) => x.role === 'user' && x.type === 'text');
+        if (firstUser?.content) this.headTitle.textContent = firstUser.content.slice(0, 60).trim();
+      }
+      this.lastMessages = messages;
+      this.transcriptCache.set(instance.sessionId, messages);
+    } else if (!hadCachedRender) {
+      this.view.showEmpty('已连接，开始对话');
+    }
+
+    await subscribeP;
+    const info = await systemInfoP;
+    if (info && !this.systemInfo) {
+      this.systemInfo = {
+        commands: info.commands || [],
+        skills: info.skills || [],
+        slash_commands: info.raw?.slash_commands || [],
+        tools: info.raw?.tools || [],
+        mcp_servers: info.raw?.mcp_servers || [],
+      };
+      if (this.onSystemInfo) this.onSystemInfo(this.systemInfo);
+    }
+
+    const lockOk = await lockP;
+    if (lockOk) this.enableComposer();
+    if (this.onAttach) this.onAttach(instance);
+  }
+
+  applyHeader(instance) {
     const cwdLast = (instance.cwd.split('/').pop()) || instance.cwd;
     const shortModel = instance.model.replace('claude-', '').replace(/-202\d+/, '');
     this.headTitle.textContent = cwdLast;
@@ -149,58 +233,14 @@ export class ChatSession {
       const has = [...sel.options].some((o) => o.value === instance.model);
       if (has) sel.value = instance.model;
     }
+  }
 
-    this.view.clear();
-    this.lastMessages = [];
-    let hadHistory = false;
-    try {
-      const messages = await this.client.call('project.transcript_structured', { sessionId: instance.sessionId });
-      if (messages && messages.length > 0) {
-        this.view.renderTranscript(messages);
-        this.lastMessages = messages;
-        hadHistory = true;
-        // promote the first user message to chat-title (matches how the
-        // sidebar history list shows session previews)
-        const firstUser = messages.find((x) => x.role === 'user' && x.type === 'text');
-        if (firstUser?.content) this.headTitle.textContent = firstUser.content.slice(0, 60).trim();
-      }
-    } catch { /* missing jsonl: brand-new session */ }
-    if (!hadHistory) this.view.showEmpty('已连接，开始对话');
-
-    // populate ctx pill from the most recent usage in jsonl so users see
-    // their token budget immediately on attach, not only after the next turn
-    this.pullLastUsage();
-
-    try {
-      await this.client.call('lock.acquire', { instanceId: instance.id });
-      this.startHeartbeat();
-    } catch (e) {
-      // Don't surface lock failures to the user — multi-client scenarios
-      // (mobile + desktop attached to the same instance) hit this constantly
-      // and it's not actionable for read-only browsing. session.send will
-      // surface a clear 4030 error if the user actually tries to send.
-      console.warn('lock acquire failed (silent):', e?.message || e);
-      return;
+  isPrefix(a, b) {
+    if (a.length > b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i].id !== b[i]?.id) return false;
     }
-    await this.client.call('session.subscribe', { instanceId: instance.id, kind: 'both' });
-    // pull cached + enriched system info so the picker dropdowns show
-    // commands and skills with descriptions without waiting for the first
-    // stream turn to re-emit init.
-    try {
-      const info = await this.client.call('session.system_info', { instanceId: instance.id });
-      if (info && !this.systemInfo) {
-        this.systemInfo = {
-          commands: info.commands || [],
-          skills: info.skills || [],
-          slash_commands: info.raw?.slash_commands || [],
-          tools: info.raw?.tools || [],
-          mcp_servers: info.raw?.mcp_servers || [],
-        };
-        if (this.onSystemInfo) this.onSystemInfo(this.systemInfo);
-      }
-    } catch { /* fresh instance with no init yet — chips fill in on first turn */ }
-    this.enableComposer();
-    if (this.onAttach) this.onAttach(instance);
+    return true;
   }
 
   async detach() {
@@ -209,6 +249,10 @@ export class ChatSession {
     // tear down any in-flight turn state so the next attach starts clean
     this.view.endTurnStatus(null);
     this.busy = false;
+    // Snapshot 离开时最新的 transcript 进 cache, 切回时立刻渲染 (无 RTT 白屏).
+    if (this.instance.sessionId && Array.isArray(this.lastMessages) && this.lastMessages.length > 0) {
+      this.transcriptCache.set(this.instance.sessionId, this.lastMessages);
+    }
     try { await this.client.call('session.unsubscribe', { instanceId: this.instance.id }); } catch {}
     try { await this.client.call('lock.release', { instanceId: this.instance.id }); } catch {}
     this.instance = null;
