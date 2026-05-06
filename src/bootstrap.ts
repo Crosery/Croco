@@ -151,12 +151,52 @@ export async function bootstrap(): Promise<BootstrapResult> {
   // also fire this notification, but the client filters by busy state to
   // avoid double-rendering during streaming turns.
   const jsonlWatcher = new JsonlWatcher(projectsRoot);
+
+  // 外部 cli (用户在终端跑 `claude` / `claude --resume`) 不通过 cc-server,
+  // server 拿不到 turn 信号. 这里靠 jsonl 写入活跃度推断: sessionId 在 30s
+  // 内有写入就视为外部 turn busy, 超时无写入算 idle. 跳过 cc-server 自己已
+  // 经在 turn 中的 sessionId (它已经广播 session.turn busy 了, 不重复发).
+  // clientId='external' 让 client 区分黄色被占用状态.
+  const EXTERNAL_TURN_TIMEOUT_MS = 30_000;
+  const externalTurns = new Map<string, NodeJS.Timeout>();
+  function clearExternalTurn(sessionId: string) {
+    const t = externalTurns.get(sessionId);
+    if (t) clearTimeout(t);
+    externalTurns.delete(sessionId);
+    handle.broadcast({
+      jsonrpc: '2.0',
+      method: 'session.turn',
+      params: { sessionId, instanceId: null, status: 'idle', clientId: null },
+    });
+  }
+  function bumpExternalTurn(sessionId: string) {
+    // 这个 sessionId 已经被 cc-server instance 占用 turn 中? 不算外部.
+    if (sessionManager.list({ includeAll: false }).some(
+      (m) => m.sessionId === sessionId && m.currentTurnClientId
+    )) return;
+    const existed = externalTurns.has(sessionId);
+    const t = externalTurns.get(sessionId);
+    if (t) clearTimeout(t);
+    externalTurns.set(
+      sessionId,
+      setTimeout(() => clearExternalTurn(sessionId), EXTERNAL_TURN_TIMEOUT_MS)
+    );
+    if (!existed) {
+      handle.broadcast({
+        jsonrpc: '2.0',
+        method: 'session.turn',
+        params: { sessionId, instanceId: null, status: 'busy', clientId: 'external' },
+      });
+    }
+  }
+
   jsonlWatcher.on('change', ({ sessionId }) => {
     handle.broadcast({
       jsonrpc: '2.0',
       method: 'transcript.changed',
       params: { sessionId },
     });
+    bumpExternalTurn(sessionId);
   });
   jsonlWatcher.start();
 

@@ -249,10 +249,12 @@ client.onNotification((method, params) => {
   // server broadcast 'session.turn' busy/idle: sidebar 该会话条目 toggle
   // in-turn / in-turn-other class. busy 时比对 params.clientId === 自己 clientId
   // 决定颜色: 自己绿 (live), 别人 (其他设备 / 本地 cli) 黄 (被占用).
+  // params.instanceId 可能是 null (jsonl-watcher 推断的外部 cli turn, 此时
+  // 用 sessionId 索引 conv-item).
   if (method === 'session.turn') {
     const busy = params?.status === 'busy';
     const mine = busy && params?.clientId && params.clientId === client.clientId;
-    sidebar.publishTurnState(params?.instanceId, busy, !!mine);
+    sidebar.publishTurnState(params?.instanceId, busy, !!mine, params?.sessionId);
   }
 });
 

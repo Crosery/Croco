@@ -84,22 +84,29 @@ export class Sidebar {
   // busy=true + mine=true  -> in-turn (绿, 自己占用)
   // busy=true + mine=false -> in-turn-other (黄, 别的 client / 本地 cli 占用)
   // busy=false             -> 两个 class 都清
-  publishTurnState(instanceId, busy, mine) {
-    if (!instanceId) return;
-    // 必须改 cachedInstances 而不是 cachedSessions: renderHistory 里 entry.instance
+  // sessionId 路径: instanceId 为 null 时 (jsonl-watcher 推断外部 cli, 没 cc-server
+  // instance 关联), 用 sessionId 找 conv-item. mine 强制 false.
+  publishTurnState(instanceId, busy, mine, sessionId) {
+    if (!instanceId && !sessionId) return;
+    // 改 cachedInstances 而不是 cachedSessions: renderHistory 里 entry.instance
     // 是从 cachedInstances 取的 (liveBySession), saved sessions 上根本没 instance
-    // 字段. 改错地方导致 setActive 触发的 renderHistory 用旧 inTurn 重生成 entry,
-    // sidebar dot 一切走就没了.
+    // 字段. instanceId 路径下走这个 cache 同步; sessionId 路径下 cache 上若有
+    // 关联 instance 也顺带更新.
     if (this.cachedInstances) {
       for (const inst of this.cachedInstances) {
-        if (inst.id === instanceId) {
+        const match = (instanceId && inst.id === instanceId)
+          || (sessionId && inst.sessionId === sessionId);
+        if (match) {
           inst.inTurn = !!busy;
           inst.inTurnByMine = !!busy && !!mine;
         }
       }
     }
     if (!this.listEl) return;
-    const items = this.listEl.querySelectorAll(`.conv-item[data-instance-id="${instanceId}"]`);
+    const selector = instanceId
+      ? `.conv-item[data-instance-id="${instanceId}"]`
+      : `.conv-item[data-session-id="${sessionId}"]`;
+    const items = this.listEl.querySelectorAll(selector);
     items.forEach((el) => {
       el.classList.toggle('in-turn', !!busy && !!mine);
       el.classList.toggle('in-turn-other', !!busy && !mine);
