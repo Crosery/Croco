@@ -127,7 +127,11 @@ export class ChatSession {
     }
   }
 
-  async attach(instance) {
+  // cacheKeySessionId: caller 已经知道真实 sessionId 时传进来 (典型: 切历史会话,
+  // entry.sessionId 是 jsonl 上读出的真值). attach 这边 instance.sessionId 还是
+  // placeholder 等 cli system:init, 但 cache 用 caller hint 直接 hit, 跳过 view.clear
+  // 让用户立即看到内容. cli resume 在背景跑, 几秒后 sessionId update + RPC 完成.
+  async attach(instance, cacheKeySessionId = null) {
     await this.detach();
 
     // 只有 sessionId 还是 placeholder (=== id, cli system:init 未发) 时才 await
@@ -148,8 +152,10 @@ export class ChatSession {
     this.lockLost = false;
     this.applyHeader(instance);
 
-    // cache hit 立即渲染 (无 RTT), miss 显示 "载入中..." 等 transcript RPC
-    const cached = this.transcriptCache.get(instance.sessionId);
+    // cache hit 立即渲染 (无 RTT), miss 显示 "载入中..." 等 transcript RPC.
+    // hint 优先, 其次 instance.sessionId (refresh 后可能仍是 placeholder).
+    const cacheKey = cacheKeySessionId || instance.sessionId;
+    const cached = this.transcriptCache.get(cacheKey);
     let hadCachedRender = false;
     if (cached && cached.length > 0) {
       this.view.renderTranscript(cached);
@@ -164,7 +170,10 @@ export class ChatSession {
     }
 
     // 全部并行 fire — 互不依赖. lock 失败决定是否 enableComposer; 其他 fire-and-forget.
-    const transcriptP = this.client.call('project.transcript_structured', { sessionId: instance.sessionId })
+    // transcript 优先用 cacheKey (真实 sessionId) 而非 instance.sessionId (可能 placeholder),
+    // 否则 RPC 拿 placeholder 会读不到 jsonl.
+    const transcriptSid = cacheKey;
+    const transcriptP = this.client.call('project.transcript_structured', { sessionId: transcriptSid })
       .catch(() => null);
     const lockP = this.client.call('lock.acquire', { instanceId: instance.id })
       .then(() => { this.startHeartbeat(); return true; })
@@ -199,7 +208,7 @@ export class ChatSession {
         if (firstUser?.content) this.headTitle.textContent = firstUser.content.slice(0, 60).trim();
       }
       this.lastMessages = messages;
-      this.transcriptCache.set(instance.sessionId, messages);
+      this.transcriptCache.set(cacheKey, messages);
     } else if (!hadCachedRender) {
       this.view.showEmpty('已连接，开始对话');
     }

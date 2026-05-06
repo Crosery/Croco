@@ -101,23 +101,40 @@ const sidebar = new Sidebar({
       return;
     }
     // saved session — spawn fresh instance resuming from this sessionId.
-    // Default to whatever model the session itself last used (read from jsonl)
-    // so resuming an opus-4.7 session doesn't get force-downgraded to whatever
-    // sits in localStorage; fall back to the picker only if the session has no
-    // assistant message yet.
+    // 关键路径: cli resume 长 jsonl 要几秒, 但 jsonl 已经在磁盘上, 用户无需等
+    // cli ready 就能看历史. 先 fire transcript_structured 塞 chat 的内存 cache,
+    // 同时启动 session.create. 然后 chat.attach 时传 entry.sessionId 当 hint
+    // 命中预热的 cache, 立刻 render 出来 — cli 仍在后台 resume, 之后 RPC 完成
+    // 时 stream + composer 自然激活.
+    await chat.detach();
     view.clear();
     view.showEmpty('恢复会话中...');
+
+    const transcriptPrefetch = client
+      .call('project.transcript_structured', { sessionId: entry.sessionId })
+      .then((messages) => {
+        if (messages?.length > 0) {
+          chat.transcriptCache.set(entry.sessionId, messages);
+          // attach 还没跑到, 这里直接渲染让用户立即看到历史 (attach 进来 cache hit 不会清屏)
+          if (!chat.instance) view.renderTranscript(messages);
+        }
+        return messages;
+      })
+      .catch(() => null);
+
     try {
       const lastModel = await readLastModelFromTranscript(entry.sessionId);
       const model = lastModel || dom.modelSelect.value;
+      // session.create 和 transcriptPrefetch 并行 — server 启动 cli + 等占位 InstanceMeta 返回
       const inst = await client.call('session.create', {
         cwd: entry.cwd,
         model,
         resumeFromSessionId: entry.sessionId,
       });
+      await transcriptPrefetch;
       await sidebar.refreshAll(true);
       sidebar.setActive(inst.id, inst.sessionId);
-      await chat.attach(inst);
+      await chat.attach(inst, entry.sessionId);
     } catch (e) {
       view.appendError('恢复会话失败: ' + (e.message || JSON.stringify(e)));
     }
@@ -848,14 +865,26 @@ async function jumpToSession(sessionId) {
       view.appendError(`找不到会话 ${sessionId}`);
       return;
     }
+    // 同 onSelectConversation: 用 sessionId 当 cache hint, attach 立即 render 历史
+    const transcriptPrefetch = client
+      .call('project.transcript_structured', { sessionId })
+      .then((messages) => {
+        if (messages?.length > 0) {
+          chat.transcriptCache.set(sessionId, messages);
+          if (!chat.instance) view.renderTranscript(messages);
+        }
+        return messages;
+      })
+      .catch(() => null);
     const inst = await client.call('session.create', {
       cwd: meta.cwd,
       model: dom.modelSelect.value,
       resumeFromSessionId: sessionId,
     });
+    await transcriptPrefetch;
     await sidebar.refreshAll(true);
     sidebar.setActive(inst.id, inst.sessionId);
-    await chat.attach(inst);
+    await chat.attach(inst, sessionId);
   } catch (e) {
     view.appendError('跳转失败: ' + (e.message || e));
   }
