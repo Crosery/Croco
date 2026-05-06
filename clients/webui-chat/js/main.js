@@ -411,30 +411,20 @@ const CONCIERGE_PERSONA = [
   '当用户表达"在 X 路径下开个新会话 / 新实例 / 新窗口"或快照里没有合适的现成会话时，主动给出 cc-create 链接；不要催用户自己去 sidebar 操作。',
 ].join('\n');
 
-// Sidebar 顶部机器人按钮入口：随时强制切回管家。痛点是程序自动加载历史会话
-// 后用户找不回管家页面（restoreLastAttach 把上次普通会话续上了）。
+// Sidebar 机器人按钮：每次点都开一个全新的管家实例。
 //
-// 注意 NOT 走 quickStartIfNeeded：那条路径只是 session.create + attach，不会
-// 注入 concierge persona。persona 是 submit() 里 `isConciergeBoot=!chat.instance`
-// 才拼接的（lazy bootstrap）。所以 openConcierge 必须让 chat.instance 保持
-// null，等用户输入第一条消息时 submit 自然触发完整 concierge boot 流程
-// （persona + brief + cc-concierge wrap）。
+// 实现：detach 当前 chat + 清 cc-last-attached + 渲染 empty 提示。chat.instance
+// 由此变 null。用户下条消息进 submit() 时：
+//   isConciergeBoot = !chat.instance = true
+//   → 拼 CONCIERGE_PERSONA + fetchConciergeBrief() 进 cc-concierge wrap
+//   → quickStartIfNeeded() 创建新 sonnet-4-6 实例
+//   → 完整管家形态，能产 cc-jump / cc-jump-session / cc-create 链接
 //
-// 同时清掉 cc-last-attached，避免下次 reload 时 restoreLastAttach 又把用户
-// 拉回上一个普通会话。
+// 不去 attach conciergeSet 里现有的 active instance：那条路径只是普通 attach，
+// 不会重新注入 persona，model 看不到当前快照，跳转 / 新建实例的能力随之丢失。
+// 用户偏好"每次点都是新的"——每次都重走 boot 流程是最直接的实现。
 async function openConcierge() {
   try {
-    const list = await client.call('session.list', {});
-    const existing = list.find(i =>
-      conciergeSet.ids.has(i.id) || conciergeSet.sessions.has(i.sessionId)
-    );
-    if (existing) {
-      sidebar.setActive(existing.id, existing.sessionId);
-      await chat.attach(existing);
-      return;
-    }
-    // No active concierge instance — detach and show empty so submit()
-    // takes the isConciergeBoot path on the next message.
     await chat.detach();
     clearLastAttach();
     view.showEmpty('问问管家：你的 cc-server 上现在都有哪些项目和会话');
