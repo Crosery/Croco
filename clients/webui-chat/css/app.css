@@ -190,6 +190,11 @@ input, textarea, .composer select, #conn-text {
   justify-content: space-between;
   gap: 8px;
 }
+.head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
 .btn-concierge-history {
   background: transparent;
   border: 0;

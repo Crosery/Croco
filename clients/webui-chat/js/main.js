@@ -412,9 +412,16 @@ const CONCIERGE_PERSONA = [
 ].join('\n');
 
 // Sidebar 顶部机器人按钮入口：随时强制切回管家。痛点是程序自动加载历史会话
-// 后用户找不回管家页面（restoreLastAttach 把上次普通会话续上了）。这条路径
-// 优先 attach 已有的 active concierge instance（按 conciergeSet.sessions
-// 在 active list 里查），找不到才走 quickStartIfNeeded 创建新管家。
+// 后用户找不回管家页面（restoreLastAttach 把上次普通会话续上了）。
+//
+// 注意 NOT 走 quickStartIfNeeded：那条路径只是 session.create + attach，不会
+// 注入 concierge persona。persona 是 submit() 里 `isConciergeBoot=!chat.instance`
+// 才拼接的（lazy bootstrap）。所以 openConcierge 必须让 chat.instance 保持
+// null，等用户输入第一条消息时 submit 自然触发完整 concierge boot 流程
+// （persona + brief + cc-concierge wrap）。
+//
+// 同时清掉 cc-last-attached，避免下次 reload 时 restoreLastAttach 又把用户
+// 拉回上一个普通会话。
 async function openConcierge() {
   try {
     const list = await client.call('session.list', {});
@@ -426,11 +433,11 @@ async function openConcierge() {
       await chat.attach(existing);
       return;
     }
-    // No active concierge instance — detach any current chat and bootstrap
-    // a fresh one. quickStartIfNeeded short-circuits if chat.instance is set,
-    // so detach first to force the create path.
+    // No active concierge instance — detach and show empty so submit()
+    // takes the isConciergeBoot path on the next message.
     await chat.detach();
-    await quickStartIfNeeded();
+    clearLastAttach();
+    view.showEmpty('问问管家：你的 cc-server 上现在都有哪些项目和会话');
   } catch (e) {
     view.appendError('打开管家失败: ' + (e.message || e));
   }
