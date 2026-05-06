@@ -83,11 +83,13 @@ export class Sidebar {
   // 同步更新, 避免下次重渲染又复原.
   publishTurnState(instanceId, busy) {
     if (!instanceId) return;
-    if (this.cachedSessions) {
-      for (const s of this.cachedSessions) {
-        if (s.instance && s.instance.id === instanceId) {
-          s.instance.inTurn = !!busy;
-        }
+    // 必须改 cachedInstances 而不是 cachedSessions: renderHistory 里 entry.instance
+    // 是从 cachedInstances 取的 (line ~109 liveBySession), saved sessions 上根本
+    // 没 instance 字段. 改错地方导致 setActive 触发的 renderHistory 用旧 inTurn
+    // 值生成 entry, sidebar dot 一切走就没了.
+    if (this.cachedInstances) {
+      for (const inst of this.cachedInstances) {
+        if (inst.id === instanceId) inst.inTurn = !!busy;
       }
     }
     if (!this.listEl) return;
