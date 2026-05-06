@@ -124,17 +124,52 @@ const sidebar = new Sidebar({
   },
 });
 
-// Reverse-scan a saved session's jsonl for the most recent assistant message
-// model. Returns null if the file isn't ready yet or has no assistant turns.
+// sessionId -> model 真实映射（保留 [1m] 等 cc-server 私有后缀）。每次 attach
+// 时记录，切回该 sessionId 时优先用这里的值，不再依赖 readLastModelFromTranscript
+// 的 [1m] 推断（推断要求 dropdown 当前也选 [1m]，切到别的会话再切回来就误判降级）。
+// LRU 上限 100 条防 localStorage 撑爆。
+const SESSION_MODEL_KEY = 'cc-session-models';
+const SESSION_MODEL_MAX = 100;
+function loadSessionModels() {
+  try {
+    const raw = localStorage.getItem(SESSION_MODEL_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+function recordSessionModel(sessionId, model) {
+  if (!sessionId || !model) return;
+  try {
+    const map = loadSessionModels();
+    map[sessionId] = { model, t: Date.now() };
+    const keys = Object.keys(map);
+    if (keys.length > SESSION_MODEL_MAX) {
+      keys.sort((a, b) => (map[a].t || 0) - (map[b].t || 0));
+      const drop = keys.length - SESSION_MODEL_MAX;
+      for (let i = 0; i < drop; i++) delete map[keys[i]];
+    }
+    localStorage.setItem(SESSION_MODEL_KEY, JSON.stringify(map));
+  } catch { /* quota / private mode */ }
+}
+function getSessionModel(sessionId) {
+  if (!sessionId) return null;
+  try { return loadSessionModels()[sessionId]?.model || null; }
+  catch { return null; }
+}
+
+// Resolve the model to use when resuming a saved session. Localstorage map
+// is authoritative — it records exactly what the user picked + cli's
+// `[1m]` 1M suffix that jsonl strips. Falls back to a jsonl reverse-scan
+// for sessions never seen on this client (fresh install, switched browser).
 //
-// The cli writes message.model without cc-server's `[1m]` suffix even when the
-// session was originally spawned with the 1M variant — claude doesn't know the
-// suffix exists. So a naive return would silently downgrade a resumed 1M
-// session to the 200k variant. If the dropdown still has the `[1m]` form of
-// the same base model AND that's what the user currently has selected, prefer
-// it: matches user intent and keeps `modelMaxContext` returning 1M so the ctx
-// pill doesn't shoot to 100% on a long resume.
+// jsonl fallback rationale: cli writes `message.model` WITHOUT cc-server's
+// `[1m]` suffix. So if a resumed session was started elsewhere with 1M and
+// we have no localStorage record, we'd downgrade to 200k. Best-effort
+// recovery: if the dropdown's current selection is the `[1m]` variant of
+// the jsonl-recorded model, prefer that — usually means the user just
+// switched conversations within the same project and intends to keep 1M.
 async function readLastModelFromTranscript(sessionId) {
+  const cached = getSessionModel(sessionId);
+  if (cached) return cached;
   try {
     const entries = await client.call('project.transcript', { sessionId });
     if (!Array.isArray(entries)) return null;
@@ -1035,7 +1070,11 @@ chat.onSystemInfo = () => {};
 // re-entering one on every reload would feel wrong.
 const LAST_ATTACH_KEY = 'cc-last-attached';
 function persistLastAttach(instance) {
-  if (!instance || isConcierge(instance.id, instance.sessionId)) return;
+  if (!instance) return;
+  // Always record sessionId -> model so切换/恢复用准确的 model（含 [1m]），
+  // 即便是 concierge 实例也记录（切回管家也走 resume 路径，准确比挑剔重要）。
+  recordSessionModel(instance.sessionId, instance.model);
+  if (isConcierge(instance.id, instance.sessionId)) return;
   try {
     localStorage.setItem(LAST_ATTACH_KEY, JSON.stringify({
       instanceId: instance.id,
